@@ -138,6 +138,13 @@ private:
 
 	float _airspeed_scaling{1.0f};
 
+	struct {
+		float output{0.f};       ///< Normalized pitch command after airspeed scaling
+		float signed_time{0.f};  ///< Continuous same-sign error, seconds, before integration starts
+		bool active{false};
+	} _back_pitch_integral;
+	float _surface_pitch_unallocated{0.f};
+
 	bool _landed{true};
 
 	float _battery_scale{1.0f};
@@ -196,6 +203,9 @@ private:
 
 		(ParamFloat<px4::params::FW_HOV_P_P>) _param_fw_hov_p_p,
 		(ParamFloat<px4::params::FW_BTRANS_P_P>) _param_fw_btrans_p_p,
+		(ParamFloat<px4::params::FW_BTRANS_P_I>) _param_fw_btrans_p_i,
+		(ParamFloat<px4::params::FW_BTRANS_P_IMAX>) _param_fw_btrans_p_imax,
+		(ParamFloat<px4::params::FW_BTRANS_P_D>) _param_fw_btrans_p_d,
 		(ParamFloat<px4::params::FW_HOV_P_D>) _param_fw_hov_p_d,
 		(ParamFloat<px4::params::FW_HOV_P_FF>) _param_fw_hov_p_ff,
 		(ParamFloat<px4::params::FW_HOV_Y_P>) _param_fw_hov_y_p,
@@ -224,7 +234,8 @@ private:
 
 	RateControl _rate_control; ///< class for rate control calculations
 
-	void updateRateGains();
+	void updateRateGains(bool back_transition);
+	float updateBackPitchIntegral(float error, float pitch_command, float dt);
 
 	void updateActuatorControlsStatus(float dt);
 

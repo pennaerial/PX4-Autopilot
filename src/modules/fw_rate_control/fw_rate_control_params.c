@@ -485,10 +485,53 @@ PARAM_DEFINE_FLOAT(FW_HOV_P_P, -1.0f);
 PARAM_DEFINE_FLOAT(FW_BTRANS_P_P, -1.0f);
 
 /**
+ * Tailsitter back-transition pitch rate integral gain for control surfaces
+ *
+ * Integration starts after one second of continuous same-sign pitch rate error.
+ * Zero disables accumulation. The contribution clears on leaving back transition.
+ *
+ * @unit %/rad
+ * @min 0
+ * @max 10
+ * @decimal 3
+ * @increment 0.005
+ * @group FW Rate Control
+ */
+PARAM_DEFINE_FLOAT(FW_BTRANS_P_I, 0.0f);
+
+/**
+ * Tailsitter back-transition pitch integral limit
+ *
+ * Maximum normalized pitch command contributed by the integral after airspeed
+ * scaling. Zero disables the contribution.
+ *
+ * @min 0
+ * @max 1
+ * @decimal 2
+ * @increment 0.01
+ * @group FW Rate Control
+ */
+PARAM_DEFINE_FLOAT(FW_BTRANS_P_IMAX, 0.10f);
+
+/**
+ * Tailsitter back-transition pitch rate derivative gain for control surfaces
+ *
+ * Set to -1 to inherit FW_PR_D. Zero disables the pitch derivative term.
+ *
+ * @unit %/rad/s
+ * @min -1
+ * @max 10
+ * @decimal 3
+ * @increment 0.005
+ * @group FW Rate Control
+ */
+PARAM_DEFINE_FLOAT(FW_BTRANS_P_D, -1.0f);
+
+/**
  * Tailsitter hover pitch rate derivative gain for control surfaces
  *
  * Set to -1 to use FW_PR_D. Applies in hover with the existing airspeed scaling.
- * Both transitions and fixed-wing flight use FW_PR_D.
+ * Front transition and fixed-wing flight use FW_PR_D.
  *
  * @unit %/rad/s
  * @min -1
