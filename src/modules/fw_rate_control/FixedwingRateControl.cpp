@@ -76,12 +76,6 @@ FixedwingRateControl::init()
 int
 FixedwingRateControl::parameters_update()
 {
-	const Vector3f rate_p = Vector3f(_param_fw_rr_p.get(), _param_fw_pr_p.get(), _param_fw_yr_p.get());
-	const Vector3f rate_i = Vector3f(_param_fw_rr_i.get(), _param_fw_pr_i.get(), _param_fw_yr_i.get());
-	const Vector3f rate_d = Vector3f(_param_fw_rr_d.get(), _param_fw_pr_d.get(), _param_fw_yr_d.get());
-
-	_rate_control.setPidGains(rate_p, rate_i, rate_d);
-
 	_rate_control.setIntegratorLimit(
 		Vector3f(_param_fw_rr_imax.get(), _param_fw_pr_imax.get(), _param_fw_yr_imax.get()));
 
@@ -153,6 +147,30 @@ FixedwingRateControl::vehicle_land_detected_poll()
 			_landed = vehicle_land_detected.landed;
 		}
 	}
+}
+
+void FixedwingRateControl::updateRateGains()
+{
+	const bool hover = _vehicle_status.is_vtol_tailsitter && !_vehicle_status.in_transition_mode
+			   && _vehicle_status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING;
+
+	// The rate controller operates in airplane axes: FW roll controls hover yaw, FW pitch controls hover pitch.
+	const auto select_gain = [hover](float fw_gain, float hover_gain) {
+		return hover && hover_gain >= 0.f ? hover_gain : fw_gain;
+	};
+
+	const Vector3f rate_p(select_gain(_param_fw_rr_p.get(), _param_fw_hov_y_p.get()),
+			       select_gain(_param_fw_pr_p.get(), _param_fw_hov_p_p.get()),
+			       _param_fw_yr_p.get());
+	const Vector3f rate_d(select_gain(_param_fw_rr_d.get(), _param_fw_hov_y_d.get()),
+			       select_gain(_param_fw_pr_d.get(), _param_fw_hov_p_d.get()),
+			       _param_fw_yr_d.get());
+	const Vector3f rate_ff(select_gain(_param_fw_rr_ff.get(), _param_fw_hov_y_ff.get()),
+			       select_gain(_param_fw_pr_ff.get(), _param_fw_hov_p_ff.get()),
+			       _param_fw_yr_ff.get());
+	const Vector3f rate_i(_param_fw_rr_i.get(), _param_fw_pr_i.get(), _param_fw_yr_i.get());
+	_rate_control.setPidGains(rate_p, rate_i, rate_d);
+	_rate_control.setFeedForwardGain(rate_ff / _airspeed_scaling);
 }
 
 float FixedwingRateControl::get_airspeed_and_update_scaling()
@@ -390,9 +408,7 @@ void FixedwingRateControl::Run()
 					body_rates_setpoint = Vector3f(-_rates_sp.yaw, _rates_sp.pitch, _rates_sp.roll);
 				}
 
-				const Vector3f gain_ff(_param_fw_rr_ff.get(), _param_fw_pr_ff.get(), _param_fw_yr_ff.get());
-				const Vector3f scaled_gain_ff = gain_ff / _airspeed_scaling;
-				_rate_control.setFeedForwardGain(scaled_gain_ff);
+				updateRateGains();
 
 				// Run attitude RATE controllers which need the desired attitudes from above, add trim.
 				const Vector3f angular_acceleration_setpoint = _rate_control.update(rates, body_rates_setpoint, angular_accel, dt,

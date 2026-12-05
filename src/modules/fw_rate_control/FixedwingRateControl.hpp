@@ -194,6 +194,13 @@ private:
 		(ParamFloat<px4::params::FW_PR_P>) _param_fw_pr_p,
 		(ParamFloat<px4::params::FW_PR_D>) _param_fw_pr_d,
 
+		(ParamFloat<px4::params::FW_HOV_P_P>) _param_fw_hov_p_p,
+		(ParamFloat<px4::params::FW_HOV_P_D>) _param_fw_hov_p_d,
+		(ParamFloat<px4::params::FW_HOV_P_FF>) _param_fw_hov_p_ff,
+		(ParamFloat<px4::params::FW_HOV_Y_P>) _param_fw_hov_y_p,
+		(ParamFloat<px4::params::FW_HOV_Y_D>) _param_fw_hov_y_d,
+		(ParamFloat<px4::params::FW_HOV_Y_FF>) _param_fw_hov_y_ff,
+
 		(ParamFloat<px4::params::FW_RLL_TO_YAW_FF>) _param_fw_rll_to_yaw_ff,
 		(ParamFloat<px4::params::FW_RR_FF>) _param_fw_rr_ff,
 		(ParamFloat<px4::params::FW_RR_I>) _param_fw_rr_i,
@@ -215,6 +222,8 @@ private:
 	)
 
 	RateControl _rate_control; ///< class for rate control calculations
+
+	void updateRateGains();
 
 	void updateActuatorControlsStatus(float dt);
 

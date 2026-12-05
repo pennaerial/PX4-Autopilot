@@ -527,3 +527,52 @@ PARAM_DEFINE_FLOAT(VT_B_TRANS_TOUT, 0.0f);
  * @group VTOL Attitude Control
  */
 PARAM_DEFINE_FLOAT(VT_B_SPD_WAIT, 3.0f);
+
+/**
+ * Correct cross-track drift during tailsitter mission back transition
+ *
+ * Use the straight incoming mission leg at transition entry as a reference.
+ * Bank toward the line and damp lateral ground velocity. Experimental.
+ *
+ * @boolean
+ * @group VTOL Attitude Control
+ */
+PARAM_DEFINE_INT32(VT_B_PATH_EN, 0);
+
+/**
+ * Back-transition cross-track position gain
+ *
+ * Lateral acceleration per metre of displacement from the mission leg (1/s^2).
+ * Zero disables the displacement term.
+ *
+ * @min 0
+ * @decimal 2
+ * @group VTOL Attitude Control
+ */
+PARAM_DEFINE_FLOAT(VT_B_PATH_P, 0.20f);
+
+/**
+ * Back-transition cross-track velocity gain
+ *
+ * Lateral acceleration per m/s of ground velocity across the mission leg (1/s).
+ * Zero disables the velocity term.
+ *
+ * @min 0
+ * @decimal 2
+ * @group VTOL Attitude Control
+ */
+PARAM_DEFINE_FLOAT(VT_B_PATH_D, 0.80f);
+
+/**
+ * Maximum additional bank for back-transition path correction
+ *
+ * Limits the magnitude of the tilt added to the nominal pitch-up command.
+ * Zero suppresses the correction.
+ *
+ * @unit deg
+ * @min 0
+ * @max 90
+ * @decimal 1
+ * @group VTOL Attitude Control
+ */
+PARAM_DEFINE_FLOAT(VT_B_PATH_ANG, 8.0f);

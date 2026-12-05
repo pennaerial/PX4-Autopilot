@@ -71,3 +71,5 @@ px4_add_module(
 		mission_feasibility_checker
 		rtl_time_estimator
 	)
+
+px4_add_unit_gtest(SRC TransitionHeadingSettlingTest.cpp)

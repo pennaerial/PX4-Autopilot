@@ -454,3 +454,93 @@ PARAM_DEFINE_INT32(FW_SPOILERS_MAN, 0);
  * @group FW Rate Control
  */
 PARAM_DEFINE_INT32(FW_ACRO_YAW_EN, 0);
+
+/**
+ * Tailsitter hover pitch rate proportional gain for control surfaces
+ *
+ * Set to -1 to use FW_PR_P. Applies in hover with the existing airspeed scaling.
+ * Both transitions and fixed-wing flight use FW_PR_P.
+ *
+ * @unit %/rad/s
+ * @min -1
+ * @max 10
+ * @decimal 3
+ * @increment 0.005
+ * @group FW Rate Control
+ */
+PARAM_DEFINE_FLOAT(FW_HOV_P_P, -1.0f);
+
+/**
+ * Tailsitter hover pitch rate derivative gain for control surfaces
+ *
+ * Set to -1 to use FW_PR_D. Applies in hover with the existing airspeed scaling.
+ * Both transitions and fixed-wing flight use FW_PR_D.
+ *
+ * @unit %/rad/s
+ * @min -1
+ * @max 10
+ * @decimal 3
+ * @increment 0.005
+ * @group FW Rate Control
+ */
+PARAM_DEFINE_FLOAT(FW_HOV_P_D, -1.0f);
+
+/**
+ * Tailsitter hover pitch rate feedforward gain for control surfaces
+ *
+ * Set to -1 to use FW_PR_FF. Applies in hover with the existing airspeed scaling.
+ * Both transitions and fixed-wing flight use FW_PR_FF.
+ *
+ * @unit %/rad/s
+ * @min -1
+ * @max 10
+ * @decimal 3
+ * @increment 0.005
+ * @group FW Rate Control
+ */
+PARAM_DEFINE_FLOAT(FW_HOV_P_FF, -1.0f);
+
+/**
+ * Tailsitter hover yaw rate proportional gain for control surfaces
+ *
+ * Set to -1 to use FW_RR_P. Applies in hover with the existing airspeed scaling.
+ * Both transitions and fixed-wing flight use FW_RR_P.
+ *
+ * @unit %/rad/s
+ * @min -1
+ * @max 10
+ * @decimal 3
+ * @increment 0.005
+ * @group FW Rate Control
+ */
+PARAM_DEFINE_FLOAT(FW_HOV_Y_P, -1.0f);
+
+/**
+ * Tailsitter hover yaw rate derivative gain for control surfaces
+ *
+ * Set to -1 to use FW_RR_D. Applies in hover with the existing airspeed scaling.
+ * Both transitions and fixed-wing flight use FW_RR_D.
+ *
+ * @unit %/rad/s
+ * @min -1
+ * @max 10
+ * @decimal 3
+ * @increment 0.005
+ * @group FW Rate Control
+ */
+PARAM_DEFINE_FLOAT(FW_HOV_Y_D, -1.0f);
+
+/**
+ * Tailsitter hover yaw rate feedforward gain for control surfaces
+ *
+ * Set to -1 to use FW_RR_FF. Applies in hover with the existing airspeed scaling.
+ * Both transitions and fixed-wing flight use FW_RR_FF.
+ *
+ * @unit %/rad/s
+ * @min -1
+ * @max 10
+ * @decimal 3
+ * @increment 0.005
+ * @group FW Rate Control
+ */
+PARAM_DEFINE_FLOAT(FW_HOV_Y_FF, -1.0f);
