@@ -159,8 +159,12 @@ void FixedwingRateControl::updateRateGains()
 		return hover && hover_gain >= 0.f ? hover_gain : fw_gain;
 	};
 
+	const bool back_transition = _vehicle_status.is_vtol_tailsitter && _vehicle_status.in_transition_mode
+				     && !_vehicle_status.in_transition_to_fw;
+	const float pitch_p = back_transition && _param_fw_btrans_p_p.get() >= 0.f
+			      ? _param_fw_btrans_p_p.get() : select_gain(_param_fw_pr_p.get(), _param_fw_hov_p_p.get());
 	const Vector3f rate_p(select_gain(_param_fw_rr_p.get(), _param_fw_hov_y_p.get()),
-			       select_gain(_param_fw_pr_p.get(), _param_fw_hov_p_p.get()),
+			       pitch_p,
 			       _param_fw_yr_p.get());
 	const Vector3f rate_d(select_gain(_param_fw_rr_d.get(), _param_fw_hov_y_d.get()),
 			       select_gain(_param_fw_pr_d.get(), _param_fw_hov_p_d.get()),

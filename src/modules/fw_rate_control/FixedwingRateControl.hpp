@@ -195,6 +195,7 @@ private:
 		(ParamFloat<px4::params::FW_PR_D>) _param_fw_pr_d,
 
 		(ParamFloat<px4::params::FW_HOV_P_P>) _param_fw_hov_p_p,
+		(ParamFloat<px4::params::FW_BTRANS_P_P>) _param_fw_btrans_p_p,
 		(ParamFloat<px4::params::FW_HOV_P_D>) _param_fw_hov_p_d,
 		(ParamFloat<px4::params::FW_HOV_P_FF>) _param_fw_hov_p_ff,
 		(ParamFloat<px4::params::FW_HOV_Y_P>) _param_fw_hov_y_p,
