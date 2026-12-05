@@ -162,12 +162,14 @@ float FixedwingRateControl::updateBackPitchIntegral(float error, float pitch_com
 	if (!_back_pitch_integral.active) {
 		// Reject alternating entry errors. Start at zero after one second of persistent rate error.
 		float &dwell = _back_pitch_integral.signed_time;
-		if (error == 0.f || error * dwell < 0.f) {
-			dwell = 0.f;
-		}
+		if (error > 0.f) {
+			dwell = math::max(dwell, 0.f) + dt;
 
-		if (error != 0.f) {
-			dwell += copysignf(dt, error);
+		} else if (error < 0.f) {
+			dwell = math::min(dwell, 0.f) - dt;
+
+		} else {
+			dwell = 0.f;
 		}
 		_back_pitch_integral.active = fabsf(dwell) >= 1.f;
 		return 0.f;
