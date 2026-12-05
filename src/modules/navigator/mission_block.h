@@ -44,6 +44,7 @@
 #include "navigator_mode.h"
 #include "navigation.h"
 
+#include "TransitionHeadingSettling.hpp"
 #include <drivers/drv_hrt.h>
 #include <systemlib/mavlink_log.h>
 #include <uORB/Publication.hpp>
@@ -222,6 +223,9 @@ protected:
 	float get_absolute_altitude_for_item(const mission_item_s &mission_item) const;
 
 	mission_item_s _mission_item{}; // Current mission item that is being executed
+
+	bool _align_for_front_transition{false};
+	TransitionHeadingSettling _transition_heading_settling;
 
 	bool _waypoint_position_reached{false};
 	bool _waypoint_yaw_reached{false};

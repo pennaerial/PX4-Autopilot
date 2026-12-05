@@ -70,6 +70,7 @@ private:
 	float _param_fw_psp_off{0.f};
 	float _param_vt_b_dec_i{0.f};
 	float _param_vt_b_dec_mss{0.f};
+	float _back_transition_climb_max{0.f}; ///< [m/s] climb rate accepted during a tailsitter back-transition, 0 = hold altitude
 
 	AlphaFilter<float> _vel_z_filter{VERTICAL_VELOCITY_TIME_CONSTANT};
 	float _decel_error_bt_int{0.f}; ///< Backtransition deceleration error integrator value

@@ -269,6 +269,29 @@ void FixedwingAttitudeControl::Run()
 
 		vehicle_land_detected_poll();
 
+		// runway takeoff/landing information from the mode manager (used by wheel steering and ground-roll heading hold)
+		fixed_wing_runway_control_s runway_control{};
+		_fixed_wing_runway_control_sub.copy(&runway_control);
+		const bool runway_control_recent = hrt_elapsed_time(&runway_control.timestamp) < 1_s;
+
+		// Ground-roll heading hold: during the runway takeoff roll the lateral guidance cannot steer (bank is
+		// limited to zero near the ground), so the yaw rate setpoint is ~0 and differential thrust only damps.
+		// Optionally add a yaw rate setpoint proportional to the heading error so yaw torque (and with it
+		// differential thrust on VTOLs, see VT_FW_DIFTHR_EN) actively steers back to the runway heading.
+		const bool ground_roll_heading_hold = _param_fw_w_hdg_p.get() > FLT_EPSILON
+						      && _vcontrol_mode.flag_control_auto_enabled
+						      && runway_control_recent && runway_control.takeoff_ground_roll;
+
+		if (ground_roll_heading_hold) {
+			if (!PX4_ISFINITE(_ground_roll_heading_sp)) {
+				_ground_roll_heading_sp = PX4_ISFINITE(runway_control.runway_heading) ? runway_control.runway_heading :
+							  euler_angles.psi();
+			}
+
+		} else {
+			_ground_roll_heading_sp = NAN;
+		}
+
 		/* if we are in rotary wing mode, do nothing */
 		if (_vehicle_status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING && !_vehicle_status.is_vtol) {
 			perf_end(_loop_perf);
@@ -335,6 +358,13 @@ void FixedwingAttitudeControl::Run()
 									  -radians(_param_fw_y_rmax.get()), radians(_param_fw_y_rmax.get()));
 					}
 
+					/* ground-roll heading hold (FW frame yaw rate, before the tailsitter frame transformation) */
+					if (PX4_ISFINITE(_ground_roll_heading_sp)) {
+						const float heading_error = matrix::wrap_pi(_ground_roll_heading_sp - euler_angles.psi());
+						const float max_rate = radians(_param_fw_w_hdg_rmax.get());
+						body_rates_setpoint(2) += math::constrain(_param_fw_w_hdg_p.get() * heading_error, -max_rate, max_rate);
+					}
+
 					// Tailsitter: transform from FW to hover frame (all interfaces are in hover (body) frame)
 					if (_vehicle_status.is_vtol_tailsitter) {
 						body_rates_setpoint = Vector3f(body_rates_setpoint(2), body_rates_setpoint(1), -body_rates_setpoint(0));
@@ -353,9 +383,6 @@ void FixedwingAttitudeControl::Run()
 		}
 
 		// steering wheel control
-		fixed_wing_runway_control_s runway_control{};
-		_fixed_wing_runway_control_sub.copy(&runway_control);
-		const bool runway_control_recent = hrt_elapsed_time(&runway_control.timestamp) < 1_s;
 		const bool wheel_controller_enabled = _param_fw_w_en.get() && _vcontrol_mode.flag_control_auto_enabled
 						      && runway_control_recent && runway_control.wheel_steering_enabled;
 

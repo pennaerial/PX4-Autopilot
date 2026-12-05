@@ -386,31 +386,34 @@ MissionBlock::is_mission_item_reached_or_completed()
 	}
 
 	// Update the 'waypoint position reached' status (only for rotary wing flight)
-	if (_waypoint_position_reached && !_waypoint_yaw_reached) {
+	const auto *status = _navigator->get_vstatus();
+	const bool rotary_wing = status->vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING;
+	const bool check_settling = _align_for_front_transition && status->is_vtol_tailsitter && rotary_wing
+				    && _navigator->transition_heading_rate_limit() > 0.f;
 
-		if (_navigator->get_vstatus()->vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING
-		    && _navigator->get_yaw_to_be_accepted(_mission_item.yaw)
-		    && _navigator->get_local_position()->heading_good_for_control) {
+	if (_waypoint_position_reached && (!_waypoint_yaw_reached || check_settling)) {
+		const auto *local = _navigator->get_local_position();
+		const bool check_heading = rotary_wing && _navigator->get_yaw_to_be_accepted(_mission_item.yaw)
+					   && local->heading_good_for_control;
 
-			const float yaw_err = wrap_pi(_mission_item.yaw - _navigator->get_local_position()->heading);
+		if (check_settling) {
+			_waypoint_yaw_reached = _transition_heading_settling.update(now, local->timestamp_sample,
+						local->heading_reset_counter, local->heading, _mission_item.yaw, check_heading,
+						_navigator->get_yaw_threshold(), _navigator->transition_heading_rate_limit(),
+						_navigator->transition_heading_dwell());
 
-			/* accept yaw if reached or if timeout is set in which case we ignore not forced headings */
-			if (fabsf(yaw_err) < _navigator->get_yaw_threshold()
-			    || (_navigator->get_yaw_timeout() >= FLT_EPSILON && !_mission_item.force_heading)) {
-
-				_waypoint_yaw_reached = true;
-			}
-
-			/* if heading needs to be reached, the timeout is enabled and we don't make it, abort mission */
-			if (!_waypoint_yaw_reached && _mission_item.force_heading &&
-			    (_navigator->get_yaw_timeout() >= FLT_EPSILON) &&
-			    (now - _time_wp_reached >= (hrt_abstime)_navigator->get_yaw_timeout() * 1e6f)) {
-
-				_navigator->set_mission_failure_heading_timeout();
-			}
+		} else if (check_heading) {
+			const float yaw_err = wrap_pi(_mission_item.yaw - local->heading);
+			_waypoint_yaw_reached = fabsf(yaw_err) < _navigator->get_yaw_threshold()
+						|| (_navigator->get_yaw_timeout() >= FLT_EPSILON && !_mission_item.force_heading);
 
 		} else {
 			_waypoint_yaw_reached = true;
+		}
+
+		if (!_waypoint_yaw_reached && _mission_item.force_heading && _navigator->get_yaw_timeout() >= FLT_EPSILON
+		    && now - _time_wp_reached >= (hrt_abstime)(_navigator->get_yaw_timeout() * 1_s)) {
+			_navigator->set_mission_failure_heading_timeout();
 		}
 	}
 
@@ -511,6 +514,7 @@ MissionBlock::is_mission_item_reached_or_completed()
 void
 MissionBlock::reset_mission_item_reached()
 {
+	_transition_heading_settling.reset();
 	_waypoint_position_reached = false;
 	_waypoint_yaw_reached = false;
 	_time_wp_reached = 0;

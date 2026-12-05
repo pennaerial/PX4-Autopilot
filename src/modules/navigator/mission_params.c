@@ -162,3 +162,32 @@ PARAM_DEFINE_INT32(MIS_LND_ABRT_ALT, 30);
  * @group Mission
  */
 PARAM_DEFINE_FLOAT(MIS_COMMAND_TOUT, 0.f);
+
+/**
+ * Maximum heading rate before an automatic tailsitter front transition
+ *
+ * During pre-transition mission heading alignment, require the measured heading
+ * rate magnitude to stay below this limit while inside MIS_YAW_ERR. Zero
+ * disables the settling check. Direct pilot transition requests are unaffected.
+ *
+ * @unit deg/s
+ * @min 0
+ * @max 360
+ * @decimal 1
+ * @group Mission
+ */
+PARAM_DEFINE_FLOAT(VT_F_YAWR_MAX, 0.0f);
+
+/**
+ * Heading settling time before an automatic tailsitter front transition
+ *
+ * Continuous time within both heading and heading-rate limits. Zero accepts
+ * the first qualifying rate measurement. Used only with VT_F_YAWR_MAX > 0.
+ *
+ * @unit s
+ * @min 0
+ * @max 10
+ * @decimal 2
+ * @group Mission
+ */
+PARAM_DEFINE_FLOAT(VT_F_YAW_DWELL, 0.5f);
