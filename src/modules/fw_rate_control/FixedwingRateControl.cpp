@@ -49,6 +49,7 @@ FixedwingRateControl::FixedwingRateControl(bool vtol) :
 	_loop_perf(perf_alloc(PC_ELAPSED, MODULE_NAME": cycle"))
 {
 	_handle_param_vt_fw_difthr_en = param_find("VT_FW_DIFTHR_EN");
+	_handle_param_vt_b_stall_scl = param_find("VT_B_STALL_SCL");
 
 	/* fetch initial parameter values */
 	parameters_update();
@@ -86,6 +87,10 @@ FixedwingRateControl::parameters_update()
 
 	if (_handle_param_vt_fw_difthr_en != PARAM_INVALID) {
 		param_get(_handle_param_vt_fw_difthr_en, &_param_vt_fw_difthr_en);
+	}
+
+	if (_handle_param_vt_b_stall_scl != PARAM_INVALID) {
+		param_get(_handle_param_vt_b_stall_scl, &_param_vt_b_stall_scl);
 	}
 
 
@@ -169,6 +174,14 @@ float FixedwingRateControl::get_airspeed_and_update_scaling()
 		// than the stall airspeed
 		if (_vehicle_status.is_vtol && _vehicle_status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING
 		    && !_vehicle_status.in_transition_mode) {
+			airspeed = _param_fw_airspd_stall.get();
+		}
+
+		// Tailsitter back-transition: the vehicle is slowing towards hover and the control surfaces have to
+		// rotate it against a still-flying wing, so use the same low-speed assumption as in hover
+		// (stronger surface gains) instead of the trim airspeed.
+		if (_param_vt_b_stall_scl && _vehicle_status.is_vtol_tailsitter && _vehicle_status.in_transition_mode
+		    && !_vehicle_status.in_transition_to_fw) {
 			airspeed = _param_fw_airspd_stall.get();
 		}
 	}
@@ -346,6 +359,25 @@ void FixedwingRateControl::Run()
 						       _param_fw_dtrim_p_vmax.get());
 				trim(2) += interpolate(airspeed, _param_fw_airspd_trim.get(), _param_fw_airspd_max.get(), 0.0f,
 						       _param_fw_dtrim_y_vmax.get());
+			}
+
+			// Tailsitter: the fixed-wing trims are for wing-borne flight. In hover the surfaces are driven from
+			// MC rate setpoints without an integrator, so a trim offset would turn into a steady attitude error.
+			// Fade the trims with attitude outside fixed-wing mode: full with the nose horizontal, zero with it
+			// vertical, so they change smoothly through the transitions instead of stepping at a mode switch.
+			if (_vehicle_status.is_vtol_tailsitter) {
+				vehicle_attitude_s att;
+
+				if (_vehicle_attitude_sub.update(&att)) {
+					// attitude is in the hover frame: tilt 0 = nose up (hover), 90 deg = nose horizontal
+					const float cos_tilt = math::constrain(att.q[0] * att.q[0] - att.q[1] * att.q[1]
+									       - att.q[2] * att.q[2] + att.q[3] * att.q[3], -1.f, 1.f);
+					_tailsitter_trim_scale = sinf(math::min(acosf(cos_tilt), M_PI_2_F));
+				}
+
+				if (_vehicle_status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING) {
+					trim *= _tailsitter_trim_scale;
+				}
 			}
 
 			if (_vcontrol_mode.flag_control_rates_enabled) {

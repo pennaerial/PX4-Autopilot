@@ -88,12 +88,21 @@ private:
 	matrix::Quatf _q_trans_sp;
 	matrix::Vector3f _trans_rot_axis;
 
+	float _back_trans_tilt_start{0.f};	// [rad] tilt of the back-transition start attitude setpoint (0 = hover)
+	float _back_trans_angle{0.f};		// [rad] rotation of the back-transition setpoint away from the start attitude
+	hrt_abstime _back_trans_vertical_since{0};	// when the back-transition reached the hover pitch threshold, 0 = not there
+
 	void parameters_update() override;
 
 	bool isFrontTransitionCompletedBase() override;
 
 	DEFINE_PARAMETERS_CUSTOM_PARENT(VtolType,
-					(ParamFloat<px4::params::FW_PSP_OFF>) _param_fw_psp_off
+					(ParamFloat<px4::params::FW_PSP_OFF>) _param_fw_psp_off,
+					(ParamFloat<px4::params::VT_B_THR_MIN>) _param_vt_b_thr_min,
+					(ParamFloat<px4::params::VT_B_PITCH_LEAD>) _param_vt_b_pitch_lead,
+					(ParamFloat<px4::params::VT_B_HOV_SPD>) _param_vt_b_hov_spd,
+					(ParamFloat<px4::params::VT_B_TRANS_TOUT>) _param_vt_b_trans_tout,
+					(ParamFloat<px4::params::VT_B_SPD_WAIT>) _param_vt_b_spd_wait
 				       )
 
 

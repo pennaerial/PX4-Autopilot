@@ -132,6 +132,7 @@ private:
 	float _groundspeed{0.f};
 	bool _in_fw_or_transition_wo_tailsitter_transition{false}; // only run the FW attitude controller in these states
 	float _steering_wheel_yaw_setpoint{NAN};
+	float _ground_roll_heading_sp{NAN}; // [rad] heading held with yaw torque during the runway takeoff ground roll
 
 	DEFINE_PARAMETERS(
 		(ParamFloat<px4::params::FW_AIRSPD_MAX>) _param_fw_airspd_max,
@@ -156,6 +157,8 @@ private:
 		(ParamFloat<px4::params::FW_WR_I>) _param_fw_wr_i,
 		(ParamFloat<px4::params::FW_WR_IMAX>) _param_fw_wr_imax,
 		(ParamFloat<px4::params::FW_WR_P>) _param_fw_wr_p,
+		(ParamFloat<px4::params::FW_W_HDG_P>) _param_fw_w_hdg_p,
+		(ParamFloat<px4::params::FW_W_HDG_RMAX>) _param_fw_w_hdg_rmax,
 
 		(ParamFloat<px4::params::FW_Y_RMAX>) _param_fw_y_rmax,
 		(ParamFloat<px4::params::FW_MAN_YR_MAX>) _param_man_yr_max

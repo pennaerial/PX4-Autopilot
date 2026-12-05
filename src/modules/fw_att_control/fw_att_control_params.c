@@ -130,6 +130,41 @@ PARAM_DEFINE_FLOAT(FW_Y_RMAX, 50.0f);
 PARAM_DEFINE_INT32(FW_W_EN, 0);
 
 /**
+ * Runway takeoff ground-roll heading hold gain
+ *
+ * During the runway takeoff ground roll (before rotation), adds a yaw rate setpoint proportional to the
+ * heading error from the runway heading (mission: bearing to the takeoff waypoint; otherwise the heading
+ * at the start of the roll). The resulting yaw torque steers with rudder/elevons and, on VTOLs with
+ * VT_FW_DIFTHR_EN yaw enabled, with differential thrust. Independent of the wheel steering controller.
+ * Stops at rotation, when lateral guidance takes over by banking.
+ * The yaw rate controller gains (FW_YR_P, FW_YR_FF) set how much torque a given rate setpoint produces.
+ *
+ * Set to 0 to disable.
+ *
+ * @unit 1/s
+ * @min 0.0
+ * @max 10.0
+ * @decimal 2
+ * @increment 0.1
+ * @group FW Attitude Control
+ */
+PARAM_DEFINE_FLOAT(FW_W_HDG_P, 0.0f);
+
+/**
+ * Runway takeoff ground-roll heading hold maximum yaw rate
+ *
+ * Limits the yaw rate setpoint added by FW_W_HDG_P.
+ *
+ * @unit deg/s
+ * @min 0.0
+ * @max 90.0
+ * @decimal 1
+ * @increment 1
+ * @group FW Attitude Control
+ */
+PARAM_DEFINE_FLOAT(FW_W_HDG_RMAX, 30.0f);
+
+/**
  * Wheel steering rate proportional gain
  *
  * This defines how much the wheel steering input will be commanded depending on the

@@ -82,6 +82,7 @@ void Tailsitter::update_vtol_state()
 		case vtol_mode::FW_MODE:
 			resetTransitionStates();
 			_vtol_mode = vtol_mode::TRANSITION_BACK;
+			_back_trans_vertical_since = 0;
 			break;
 
 		case vtol_mode::TRANSITION_FRONT_P1:
@@ -89,15 +90,44 @@ void Tailsitter::update_vtol_state()
 			_vtol_mode = vtol_mode::MC_MODE;
 			break;
 
-		case vtol_mode::TRANSITION_BACK:
-			const float pitch = Eulerf(Quatf(_v_att->q)).theta();
+		case vtol_mode::TRANSITION_BACK: {
+				const float pitch = Eulerf(Quatf(_v_att->q)).theta();
+				const bool pitch_reached = pitch >= PITCH_THRESHOLD_AUTO_TRANSITION_TO_MC;
 
-			// check if we have reached pitch angle to switch to MC mode
-			if (pitch >= PITCH_THRESHOLD_AUTO_TRANSITION_TO_MC || _time_since_trans_start > _param_vt_b_trans_dur.get()) {
-				_vtol_mode = vtol_mode::MC_MODE;
+				// optionally also require the vehicle to have slowed down before handing over to hover
+				bool slow_enough = true;
+
+				if (_param_vt_b_hov_spd.get() > FLT_EPSILON && _local_pos->v_xy_valid) {
+					slow_enough = Vector2f(_local_pos->vx, _local_pos->vy).norm() <= _param_vt_b_hov_spd.get();
+				}
+
+				// don't wait for the speed forever once vertical: in wind the vehicle drifts at about the wind
+				// speed while the transition holds it vertical, so it may never get slow enough
+				bool waited_long_enough = false;
+
+				if (pitch_reached) {
+					if (_back_trans_vertical_since == 0) {
+						_back_trans_vertical_since = hrt_absolute_time();
+					}
+
+					waited_long_enough = _param_vt_b_spd_wait.get() > FLT_EPSILON
+							     && hrt_elapsed_time(&_back_trans_vertical_since) > _param_vt_b_spd_wait.get() * 1_s;
+
+				} else {
+					_back_trans_vertical_since = 0;
+				}
+
+				const float timeout = (_param_vt_b_trans_tout.get() > FLT_EPSILON)
+						      ? math::max(_param_vt_b_trans_tout.get(), _param_vt_b_trans_dur.get())
+						      : _param_vt_b_trans_dur.get();
+
+				// check if we have reached pitch angle (and speed) to switch to MC mode
+				if ((pitch_reached && (slow_enough || waited_long_enough)) || _time_since_trans_start > timeout) {
+					_vtol_mode = vtol_mode::MC_MODE;
+				}
+
+				break;
 			}
-
-			break;
 		}
 
 	} else {  // user switchig to FW mode
@@ -190,6 +220,10 @@ void Tailsitter::update_transition_state()
 			// multirotor frame
 			_q_trans_start = _q_trans_start * Quatf(Eulerf(0, -M_PI_2_F, 0));
 
+			// tilt of the start setpoint away from hover, used by the closed-loop pitch ramp
+			_back_trans_tilt_start = acosf(math::constrain(Dcmf(_q_trans_start)(2, 2), -1.f, 1.f));
+			_back_trans_angle = 0.f;
+
 		} else if (_vtol_mode == vtol_mode::TRANSITION_FRONT_P1) {
 			// initial attitude setpoint for the transition should be with wings level
 			const Eulerf setpoint_euler(Quatf(_mc_virtual_att_sp->q_d));
@@ -224,7 +258,19 @@ void Tailsitter::update_transition_state()
 		// calculate pitching rate - and constrain to at least 0.1s transition time
 		const float trans_pitch_rate = M_PI_2_F / math::max(_param_vt_b_trans_dur.get(), 0.1f);
 
-		if (tilt > 0.01f) {
+		if (_param_vt_b_pitch_lead.get() > FLT_EPSILON) {
+			// closed-loop ramp: advance at the nominal rate, but never more than VT_B_PITCH_LEAD ahead of
+			// how far the vehicle has actually rotated towards hover
+			const float tilt_vehicle = acosf(math::constrain(Dcmf(Quatf(_v_att->q))(2, 2), -1.f, 1.f));
+			const float progress_vehicle = math::max(_back_trans_tilt_start - tilt_vehicle, 0.f);
+
+			_back_trans_angle += trans_pitch_rate * _transition_dt;
+			_back_trans_angle = math::min(_back_trans_angle, progress_vehicle + math::radians(_param_vt_b_pitch_lead.get()));
+			_back_trans_angle = math::constrain(_back_trans_angle, 0.f, _back_trans_tilt_start);
+
+			_q_trans_sp = Quatf(AxisAnglef(_trans_rot_axis, _back_trans_angle)) * _q_trans_start;
+
+		} else if (tilt > 0.01f) {
 			_q_trans_sp = Quatf(AxisAnglef(_trans_rot_axis,
 						       _time_since_trans_start * trans_pitch_rate)) * _q_trans_start;
 		}
@@ -235,6 +281,11 @@ void Tailsitter::update_transition_state()
 	if (_vtol_mode == vtol_mode::TRANSITION_BACK) {
 		const float progress = math::constrain(_time_since_trans_start / B_TRANS_THRUST_BLENDING_DURATION, 0.f, 1.f);
 		blendThrottleBeginningBackTransition(progress);
+
+		// thrust floor (note: MC thrust is negative z)
+		if (_param_vt_b_thr_min.get() > FLT_EPSILON) {
+			_v_att_sp->thrust_body[2] = math::min(_v_att_sp->thrust_body[2], -_param_vt_b_thr_min.get());
+		}
 	}
 
 	_v_att_sp->timestamp = hrt_absolute_time();

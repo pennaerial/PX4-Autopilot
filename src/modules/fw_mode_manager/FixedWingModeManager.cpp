@@ -1161,6 +1161,8 @@ FixedWingModeManager::control_auto_takeoff(const hrt_abstime &now, const float c
 		fw_runway_control.timestamp = now;
 		fw_runway_control.wheel_steering_enabled = true;
 		fw_runway_control.wheel_steering_nudging_rate = _param_rwto_nudge.get() ? _sticks.getYaw() : 0.f;
+		fw_runway_control.takeoff_ground_roll = _runway_takeoff.getState() < RunwayTakeoffState::CLIMBOUT;
+		fw_runway_control.runway_heading = takeoff_bearing;
 
 		_fixed_wing_runway_control_pub.publish(fw_runway_control);
 
@@ -1335,6 +1337,8 @@ FixedWingModeManager::control_auto_takeoff_no_nav(const hrt_abstime &now, const 
 		fw_runway_control.timestamp = now;
 		fw_runway_control.wheel_steering_enabled = true;
 		fw_runway_control.wheel_steering_nudging_rate = _param_rwto_nudge.get() ? _sticks.getYaw() : 0.f;
+		fw_runway_control.takeoff_ground_roll = _runway_takeoff.getState() < RunwayTakeoffState::CLIMBOUT;
+		fw_runway_control.runway_heading = NAN; // no navigation: hold the heading at the start of the roll
 
 		_fixed_wing_runway_control_pub.publish(fw_runway_control);
 
