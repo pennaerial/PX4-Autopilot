@@ -198,6 +198,9 @@ private:
 	float				_rate{0.0f};					///< position update rate
 	float				_rtcm_injection_rate{0.0f};			///< RTCM message injection rate
 	unsigned			_rtcm_injection_rate_message_count{0};		///< counter for number of RTCM messages
+	px4::atomic<unsigned>		_rtcm_writes_ok{0};
+	px4::atomic<unsigned>		_rtcm_writes_partial{0};
+	px4::atomic<unsigned>		_rtcm_writes_failed{0};
 	unsigned			_num_bytes_read{0}; 				///< counter for number of read bytes from the UART (within update interval)
 	unsigned			_rate_reading{0}; 				///< reading rate in B/s
 	hrt_abstime			_last_rtcm_injection_time{0};			///< time of last rtcm injection
@@ -575,11 +578,10 @@ void GPS::handleInjectDataTopic()
 
 	bool updated = already_copied;
 
-	// Limit maximum number of GPS injections to 8 since usually
-	// GPS injections should consist of 1-4 packets (GPS, Glonass, BeiDou, Galileo).
-	// Looking at 8 packets thus guarantees, that at least a full injection
+	// Bound work per pass. A single RTCM epoch can span many MAVLink fragments
+	// So GPS injectiosn can consist of up to 8 packets (2 for each GNSS group)
+	// Looking at 16 packets thus guarantees, that at least a full injection
 	// data set is evaluated.
-	// Moving Base reuires a higher rate, so we allow up to 8 packets.
 	const size_t max_num_injections = gps_inject_data_s::ORB_QUEUE_LENGTH;
 	size_t num_injections = 0;
 
@@ -593,11 +595,16 @@ void GPS::handleInjectDataTopic()
 				* But as we don't write anywhere else to the device during operation, we don't
 				* need to assemble the message first.
 				*/
-				injectData(msg.data, msg.len);
-
-				++_rtcm_injection_rate_message_count;
-				_last_rtcm_injection_time = hrt_absolute_time();
+				if (msg.len > 0 && injectData(msg.data, msg.len)) {
+					++_rtcm_injection_rate_message_count;
+					_last_rtcm_injection_time = hrt_absolute_time();
+				}
 			}
+		}
+
+		// update() consumes the next fragment. Leave it queued for the next pass at the limit.
+		if (num_injections >= max_num_injections) {
+			break;
 		}
 
 		auto &gps_inject_data_sub = _orb_inject_data_sub[_selected_rtcm_instance];
@@ -612,14 +619,14 @@ void GPS::handleInjectDataTopic()
 			}
 		}
 
-	} while (updated && num_injections < max_num_injections);
+	} while (updated);
 }
 
 bool GPS::injectData(uint8_t *data, size_t len)
 {
 	dumpGpsData(data, len, gps_dump_comm_mode_t::Full, true);
 
-	size_t written = 0;
+	ssize_t written = 0;
 
 	if (_interface == GPSHelper::Interface::UART) {
 		written = _uart.write((const void *) data, len);
@@ -632,7 +639,19 @@ bool GPS::injectData(uint8_t *data, size_t len)
 #endif
 	}
 
-	return written == len;
+	if (written == static_cast<ssize_t>(len)) {
+		_rtcm_writes_ok.fetch_add(1);
+		return true;
+	}
+
+	if (written > 0) {
+		_rtcm_writes_partial.fetch_add(1);
+
+	} else {
+		_rtcm_writes_failed.fetch_add(1);
+	}
+
+	return false;
 }
 
 int GPS::setBaudrate(unsigned baud)
@@ -1178,6 +1197,8 @@ GPS::print_status()
 	PX4_INFO("status: %s, port: %s, baudrate: %d", _healthy ? "OK" : "NOT OK", _port, _baudrate);
 	PX4_INFO("sat info: %s", (_p_report_sat_info != nullptr) ? "enabled" : "disabled");
 	PX4_INFO("rate reading: \t\t%6i B/s", _rate_reading);
+	PX4_INFO("RTCM writes: %u full, %u partial, %u failed", _rtcm_writes_ok.load(),
+		 _rtcm_writes_partial.load(), _rtcm_writes_failed.load());
 
 	if (_sensor_gps.timestamp != 0) {
 		if (_helper) {
