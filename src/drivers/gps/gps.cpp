@@ -578,10 +578,8 @@ void GPS::handleInjectDataTopic()
 
 	bool updated = already_copied;
 
-	// Bound work per pass. A single RTCM epoch can span many MAVLink fragments
-	// So GPS injectiosn can consist of up to 8 packets (2 for each GNSS group)
-	// Looking at 16 packets thus guarantees, that at least a full injection
-	// data set is evaluated.
+	// A single RTCM epoch can span more than eight MAVLink fragments.
+	// Limit each pass to the queue depth so new arrivals cannot prolong it indefinitely.
 	const size_t max_num_injections = gps_inject_data_s::ORB_QUEUE_LENGTH;
 	size_t num_injections = 0;
 
