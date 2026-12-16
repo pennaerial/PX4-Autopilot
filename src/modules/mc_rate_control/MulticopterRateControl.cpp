@@ -32,6 +32,7 @@
  ****************************************************************************/
 
 #include "MulticopterRateControl.hpp"
+#include <lib/rate_control/HoverRollGains.hpp>
 
 #include <drivers/drv_hrt.h>
 #include <circuit_breaker/circuit_breaker.h>
@@ -54,6 +55,10 @@ MulticopterRateControl::MulticopterRateControl(bool vtol) :
 
 	parameters_updated();
 	_controller_status_pub.advertise();
+
+	if (vtol) {
+		_hover_gains_pub.advertise();
+	}
 }
 
 MulticopterRateControl::~MulticopterRateControl()
@@ -73,24 +78,44 @@ MulticopterRateControl::init()
 }
 
 void
+MulticopterRateControl::updateRateGains(bool hover)
+{
+	const HoverRollGains mc{_param_mc_rollrate_p.get(), _param_mc_rollrate_i.get(), _param_mc_rollrate_d.get(),
+				_param_mc_rollrate_ff.get(), _param_mc_rollrate_k.get()};
+	const HoverRollGains custom{_param_mc_hov_r_p.get(), _param_mc_hov_r_i.get(), _param_mc_hov_r_d.get(),
+				    _param_mc_hov_r_ff.get(), _param_mc_hov_r_k.get()};
+	const HoverRollGains roll = custom.select(mc, hover);
+
+	// Preserve the original torque integrator on a like-for-like mode change.
+	// A disabled I term must not carry a previous mode's torque bias.
+	if ((hover || _hover_rates) && _hover_gains.i[0] > 0.f && roll.k * roll.i <= 0.f) {
+		_rate_control.resetIntegral(0);
+	}
+
+	_hover_rates = hover;
+	const Vector3f k(roll.k, _param_mc_pitchrate_k.get(), _param_mc_yawrate_k.get());
+	const Vector3f p = k.emult(Vector3f(roll.p, _param_mc_pitchrate_p.get(), _param_mc_yawrate_p.get()));
+	const Vector3f i = k.emult(Vector3f(roll.i, _param_mc_pitchrate_i.get(), _param_mc_yawrate_i.get()));
+	const Vector3f d = k.emult(Vector3f(roll.d, _param_mc_pitchrate_d.get(), _param_mc_yawrate_d.get()));
+	const Vector3f ff(roll.ff, _param_mc_pitchrate_ff.get(), _param_mc_yawrate_ff.get());
+
+	_rate_control.setPidGains(p, i, d);
+	_rate_control.setFeedForwardGain(ff);
+
+	_hover_gains.timestamp = 0;
+	_hover_gains.explicit_axes = hover && custom.dedicated() ? 1 : 0;
+	_hover_gains.p[0] = p(0);
+	_hover_gains.i[0] = i(0);
+	_hover_gains.d[0] = d(0);
+	_hover_gains.ff[0] = ff(0);
+}
+
+void
 MulticopterRateControl::parameters_updated()
 {
-	// rate control parameters
-	// The controller gain K is used to convert the parallel (P + I/s + sD) form
-	// to the ideal (K * [1 + 1/sTi + sTd]) form
-	const Vector3f rate_k = Vector3f(_param_mc_rollrate_k.get(), _param_mc_pitchrate_k.get(), _param_mc_yawrate_k.get());
-
-	_rate_control.setPidGains(
-		rate_k.emult(Vector3f(_param_mc_rollrate_p.get(), _param_mc_pitchrate_p.get(), _param_mc_yawrate_p.get())),
-		rate_k.emult(Vector3f(_param_mc_rollrate_i.get(), _param_mc_pitchrate_i.get(), _param_mc_yawrate_i.get())),
-		rate_k.emult(Vector3f(_param_mc_rollrate_d.get(), _param_mc_pitchrate_d.get(), _param_mc_yawrate_d.get())));
-
+	updateRateGains(_hover_rates);
 	_rate_control.setIntegratorLimit(
 		Vector3f(_param_mc_rr_int_lim.get(), _param_mc_pr_int_lim.get(), _param_mc_yr_int_lim.get()));
-
-	_rate_control.setFeedForwardGain(
-		Vector3f(_param_mc_rollrate_ff.get(), _param_mc_pitchrate_ff.get(), _param_mc_yawrate_ff.get()));
-
 
 	// manual rate control acro mode rate limits
 	_acro_rate_max = Vector3f(radians(_param_mc_acro_r_max.get()), radians(_param_mc_acro_p_max.get()),
@@ -146,7 +171,13 @@ MulticopterRateControl::Run()
 			}
 		}
 
-		_vehicle_status_sub.update(&_vehicle_status);
+		if (_vehicle_status_sub.update(&_vehicle_status)) {
+			const bool hover = HoverRollGains::active(_vehicle_status);
+
+			if (hover != _hover_rates) {
+				updateRateGains(hover);
+			}
+		}
 
 		// use rates setpoint topic
 		vehicle_rates_setpoint_s vehicle_rates_setpoint{};
@@ -227,6 +258,11 @@ MulticopterRateControl::Run()
 			_rate_control.getRateControlStatus(rate_ctrl_status);
 			rate_ctrl_status.timestamp = hrt_absolute_time();
 			_controller_status_pub.publish(rate_ctrl_status);
+
+			if (_hover_rates && (!_hover_gains.timestamp || hrt_elapsed_time(&_hover_gains.timestamp) >= 100_ms)) {
+				_hover_gains.timestamp = hrt_absolute_time();
+				_hover_gains_pub.publish(_hover_gains);
+			}
 
 			// publish thrust and torque setpoints
 			vehicle_thrust_setpoint_s vehicle_thrust_setpoint{};

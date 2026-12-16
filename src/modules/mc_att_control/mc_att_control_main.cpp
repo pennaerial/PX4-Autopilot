@@ -44,6 +44,7 @@
  */
 
 #include "mc_att_control.hpp"
+#include <lib/system_identification/HoverSweep.hpp>
 
 #include <drivers/drv_hrt.h>
 #include <mathlib/math/Limits.hpp>
@@ -77,6 +78,10 @@ MulticopterAttitudeControl::~MulticopterAttitudeControl()
 bool
 MulticopterAttitudeControl::init()
 {
+	if (_vtol) {
+		_excitation_pub.advertise();
+	}
+
 	if (!_vehicle_attitude_sub.registerCallback()) {
 		PX4_ERR("callback registration failed");
 		return false;
@@ -92,6 +97,29 @@ MulticopterAttitudeControl::parameters_updated()
 	_attitude_control.setProportionalGain(Vector3f(_param_mc_roll_p.get(), _param_mc_pitch_p.get(), _param_mc_yaw_p.get()),
 					      _param_mc_yaw_weight.get());
 
+	_hover_feedback.gain_i = Vector3f(_param_mc_hov_roll_i.get(), _param_mc_hov_pitch_i.get(), _param_mc_hov_yaw_i.get());
+
+	// Elevons may be locked on other VTOL configurations. Never integrate
+	// unavailable surface axes, even if a parameter was set before a mode change.
+	if (_hover_feedback.gain_i(1) > 0.f || _hover_feedback.gain_i(2) > 0.f) {
+		const param_t lock = param_find("VT_ELEV_MC_LOCK");
+		int32_t locked = 1;
+
+		if (lock == PARAM_INVALID || param_get(lock, &locked) != 0 || locked) {
+			for (int i = 1; i < 3; ++i) {
+				_hover_feedback.gain_i(i) = 0.f;
+			}
+		}
+	}
+
+	_hover_feedback.enabled = _hover_feedback.gain_i.norm_squared() > 0.f;
+
+	for (int i = 0; i < 3; ++i) {
+		if (!(_hover_feedback.gain_i(i) > 0.f)) {
+			_hover_feedback.integral[i].reset();
+		}
+	}
+
 	// angular rate limits
 	using math::radians;
 	_attitude_control.setRateLimit(Vector3f(radians(_param_mc_rollrate_max.get()), radians(_param_mc_pitchrate_max.get()),
@@ -103,6 +131,77 @@ MulticopterAttitudeControl::parameters_updated()
 	}
 
 	_man_tilt_max = math::radians(_param_mpc_man_tilt_max.get());
+}
+
+void MulticopterAttitudeControl::applyExcitation(const hover_id::Status &request, Vector3f &rates, bool valid_sample,
+		uint64_t now)
+{
+	using Status = hover_id::Status;
+
+	if (_applied.run_id != request.run_id) {
+		_applied = {};
+		_applied.run_id = request.run_id;
+		_stop_reason = 0;
+	}
+
+	const bool terminal = request.state == Status::STATE_COMPLETE || request.state == Status::STATE_FAIL;
+	const bool active = request.state == Status::STATE_ROLL || request.state == Status::STATE_PITCH
+			    || request.state == Status::STATE_YAW;
+	Vector3f delta{};
+	Vector3f requested{};
+	_applied.rate_limit_mask = 0;
+	rates.copyTo(_applied.base_rate_sp);
+
+	if (!terminal && !_stop_reason) {
+		if (!valid_sample || !_hover_status_time || now - _hover_status_time > 1500_ms
+		    || _hover_nav != request.run_nav_state
+		    || _landed || !_vehicle_control_mode.flag_armed || !_vehicle_control_mode.flag_control_rates_enabled) {
+			_stop_reason = Status::STOP_FLIGHT_STATE;
+
+		} else if (!hover_id::pilotCentered(_manual_control_setpoint, hrt_absolute_time())) {
+			_stop_reason = Status::STOP_PILOT;
+
+		} else if (!request.run_id || request.timestamp > now || now - request.timestamp > request.max_interval_us
+			   || (_applied.timestamp && now - _applied.timestamp > request.max_interval_us)) {
+			_stop_reason = Status::STOP_STALE;
+
+		} else if (active) {
+			const Vector3f limits{math::radians(_param_mc_rollrate_max.get()), math::radians(_param_mc_pitchrate_max.get()),
+					      math::radians(_param_mc_yawrate_max.get())};
+
+			if (hover_id::addExcitation(request, limits, rates, delta, _applied.rate_limit_mask)) {
+				requested = Vector3f(request.rate_sp);
+
+			} else {
+				_stop_reason = Status::STOP_LIMIT;
+			}
+		}
+	}
+
+	_applied.timestamp = now;
+	_applied.source_timestamp = request.timestamp;
+	_applied.state = _stop_reason ? Status::STATE_FAIL : request.state;
+	_applied.reason = _stop_reason ? _stop_reason : request.reason;
+	_applied.mode = request.excitation_mode;
+	_applied.timing_version = 1;
+	++_applied.sequence;
+	requested.copyTo(_applied.requested_rate_sp);
+	delta.copyTo(_applied.rate_sp);
+}
+
+void MulticopterAttitudeControl::updateHoverSaturation()
+{
+	// This two-motor tailsitter allocates hover roll to motors (0) and
+	// pitch and yaw to the elevons (1). A missing residual disables that I term.
+	for (int instance = 0; instance < 2; ++instance) {
+		control_allocator_status_s status{};
+		const bool fresh = _hover_allocators[instance].copy(&status) && status.timestamp
+				   && hrt_elapsed_time(&status.timestamp) <= 100_ms;
+
+		for (int i = instance; i < (instance == 0 ? 1 : 3); ++i) {
+			_hover_feedback.unallocated(i) = fresh ? status.unallocated_torque[i] : NAN;
+		}
+	}
 }
 
 float
@@ -242,6 +341,9 @@ MulticopterAttitudeControl::Run()
 
 	if (_vehicle_attitude_sub.update(&v_att)) {
 
+		const bool continuous = _last_run != 0 && v_att.timestamp_sample > _last_run
+					&& v_att.timestamp_sample - _last_run <= 20_ms;
+
 		// Guard against too small (< 0.2ms) and too large (> 20ms) dt's.
 		const float dt = math::constrain(((v_att.timestamp_sample - _last_run) * 1e-6f), 0.0002f, 0.02f);
 		_last_run = v_att.timestamp_sample;
@@ -256,6 +358,8 @@ MulticopterAttitudeControl::Run()
 			vehicle_status_s vehicle_status;
 
 			if (_vehicle_status_sub.copy(&vehicle_status)) {
+				_hover_nav = vehicle_status.nav_state;
+				_hover_status_time = hover_id::inHover(vehicle_status, _hover_nav, hrt_absolute_time()) ? vehicle_status.timestamp : 0;
 				_vehicle_type_rotary_wing = (vehicle_status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING);
 				_vtol = vehicle_status.is_vtol;
 				_vtol_in_transition_mode = vehicle_status.in_transition_mode;
@@ -320,7 +424,9 @@ MulticopterAttitudeControl::Run()
 			}
 
 			// Check for a heading reset
-			if (_quat_reset_counter != v_att.quat_reset_counter) {
+			const bool attitude_reset = _quat_reset_counter != v_att.quat_reset_counter;
+
+			if (attitude_reset) {
 				const Quatf delta_q_reset(v_att.delta_q_reset);
 				const float delta_psi = Eulerf(delta_q_reset).psi();
 
@@ -339,13 +445,41 @@ MulticopterAttitudeControl::Run()
 				_quat_reset_counter = v_att.quat_reset_counter;
 			}
 
-			Vector3f rates_sp = _attitude_control.update(q);
+			AttitudeControl::HoverFeedback *feedback = nullptr;
 
+			if (_hover_feedback.enabled) {
+				// Only accumulate attitude error while the rate loop has a fresh gyro sample.
+				vehicle_angular_velocity_s gyro{};
+
+				if (_vtol_tailsitter && is_hovering && _vehicle_control_mode.flag_armed && !_landed
+				    && _vehicle_control_mode.flag_control_rates_enabled && continuous && !attitude_reset
+				    && hrt_elapsed_time(&v_att.timestamp_sample) <= 20_ms
+				    && _last_attitude_setpoint && hrt_elapsed_time(&_last_attitude_setpoint) < 250_ms
+				    && _angular_velocity_sub.copy(&gyro) && hrt_elapsed_time(&gyro.timestamp_sample) <= 20_ms
+				    && Vector3f(gyro.xyz).isAllFinite() && q.isAllFinite()) {
+					updateHoverSaturation();
+					_hover_feedback.dt = dt;
+					feedback = &_hover_feedback;
+
+				} else {
+					_hover_feedback.reset();
+				}
+			}
+
+			Vector3f rates_sp = _attitude_control.update(q, feedback);
+
+			autotune_attitude_control_status_s pid_autotune{};
+			const bool available = _autotune_attitude_control_status_sub.copy(&pid_autotune);
 			const hrt_abstime now = hrt_absolute_time();
-			autotune_attitude_control_status_s pid_autotune;
+			const bool recording = available && pid_autotune.excitation_mode != 0;
 
-			if (_autotune_attitude_control_status_sub.copy(&pid_autotune)) {
-				if ((pid_autotune.state == autotune_attitude_control_status_s::STATE_ROLL
+			if (available) {
+				if (recording) {
+					const bool fresh = continuous && !attitude_reset && q.isAllFinite() && _last_attitude_setpoint
+							   && now - v_att.timestamp_sample <= 20_ms && now - _last_attitude_setpoint <= 250_ms;
+					applyExcitation(pid_autotune, rates_sp, fresh, now);
+
+				} else if ((pid_autotune.state == autotune_attitude_control_status_s::STATE_ROLL
 				     || pid_autotune.state == autotune_attitude_control_status_s::STATE_PITCH
 				     || pid_autotune.state == autotune_attitude_control_status_s::STATE_YAW
 				     || pid_autotune.state == autotune_attitude_control_status_s::STATE_TEST)
@@ -364,7 +498,20 @@ MulticopterAttitudeControl::Run()
 
 			_vehicle_rates_setpoint_pub.publish(rates_setpoint);
 
+			if (recording) {
+				_applied.timestamp = rates_setpoint.timestamp;
+				_applied.total_rate_sp[0] = rates_setpoint.roll;
+				_applied.total_rate_sp[1] = rates_setpoint.pitch;
+				_applied.total_rate_sp[2] = rates_setpoint.yaw;
+				_excitation_pub.publish(_applied);
+			}
+
 		} else {
+			if (_applied.run_id) {
+				_stop_reason = hover_id::Status::STOP_FLIGHT_STATE;
+			}
+
+			_hover_feedback.reset();
 			_man_roll_input_filter.reset(0.f);
 			_man_pitch_input_filter.reset(0.f);
 			_yaw_setpoint_stabilized = NAN;

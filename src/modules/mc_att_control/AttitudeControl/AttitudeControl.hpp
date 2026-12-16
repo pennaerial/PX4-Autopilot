@@ -50,10 +50,27 @@
 
 #include <matrix/matrix/math.hpp>
 #include <mathlib/math/Limits.hpp>
+#include <lib/rate_control/HoverIntegral.hpp>
 
 class AttitudeControl
 {
 public:
+	// The owning module supplies this only for airborne tailsitter hover.
+	struct HoverFeedback {
+		matrix::Vector3f gain_i{};
+		matrix::Vector3f unallocated{}; // hover-frame torque residuals from the active allocators
+		HoverIntegral integral[3]{};
+		float dt{0.f};
+		bool enabled{false};
+
+		void reset()
+		{
+			for (auto &axis : integral) {
+				axis.reset();
+			}
+		}
+	};
+
 	AttitudeControl() = default;
 	~AttitudeControl() = default;
 
@@ -98,7 +115,7 @@ public:
 	 * @param q estimation of the current vehicle attitude unit quaternion
 	 * @return [rad/s] body frame 3D angular rate setpoint vector to be executed by the rate controller
 	 */
-	matrix::Vector3f update(const matrix::Quatf &q) const;
+	matrix::Vector3f update(const matrix::Quatf &q, HoverFeedback *hover = nullptr) const;
 
 private:
 	matrix::Vector3f _proportional_gain;

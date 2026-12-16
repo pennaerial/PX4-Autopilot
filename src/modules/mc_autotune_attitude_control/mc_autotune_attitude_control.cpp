@@ -38,12 +38,14 @@
  */
 
 #include "mc_autotune_attitude_control.hpp"
+#include <string.h>
+#include <lib/system_identification/HoverAllocation.hpp>
 
 using namespace matrix;
 
 McAutotuneAttitudeControl::McAutotuneAttitudeControl() :
 	ModuleParams(nullptr),
-	WorkItem(MODULE_NAME, px4::wq_configurations::hp_default)
+	ScheduledWorkItem(MODULE_NAME, px4::wq_configurations::hp_default)
 {
 	_autotune_attitude_control_status_pub.advertise();
 	reset();
@@ -74,8 +76,10 @@ void McAutotuneAttitudeControl::reset()
 void McAutotuneAttitudeControl::Run()
 {
 	if (should_exit()) {
+		ScheduleClear();
 		_parameter_update_sub.unregisterCallback();
 		_vehicle_torque_setpoint_sub.unregisterCallback();
+		_surface_torque_sub.unregisterCallback();
 		exit_and_cleanup();
 		return;
 	}
@@ -88,7 +92,26 @@ void McAutotuneAttitudeControl::Run()
 
 		// update parameters from storage
 		updateParams();
-		updateStateMachine(hrt_absolute_time());
+
+		if (_run_id && _state != state::complete && _state != state::fail && !hover_id::supportedLayout()) {
+			finishRecording(hrt_absolute_time(), hover_id::Status::STOP_CONFIG);
+			return;
+		}
+
+		if (!_run_id) {
+			if (_state == state::idle && _param_mc_at_start.get() && _param_mc_at_exc.get() != 0) {
+				beginRecording(hrt_absolute_time());
+
+			} else {
+				updateStateMachine(hrt_absolute_time());
+			}
+		}
+	}
+
+	// Timed collection is separate from the native estimator and gain writer.
+	if (_run_id) {
+		handleRecording(hrt_absolute_time());
+		return;
 	}
 
 	// new control data needed every iteration
@@ -224,6 +247,243 @@ void McAutotuneAttitudeControl::Run()
 	perf_end(_cycle_perf);
 }
 
+hover_id::TimedProfile McAutotuneAttitudeControl::recordingSettings() const
+{
+	return {_record_mode == 1 ? _param_mc_at_sysid_amp.get() : _param_mc_at_sw_amp.get(),
+		_param_mc_at_sw_f0.get(), _param_mc_at_sw_f1.get(),
+		_param_mc_at_sw_time.get(), _param_mc_at_sw_axes.get(), _record_mode,
+		{_param_mc_at_sw_r_amp.get(), _param_mc_at_sw_p_amp.get(), _param_mc_at_sw_y_amp.get()}};
+}
+
+void McAutotuneAttitudeControl::tagRecording(hover_id::Status &status) const
+{
+	status.run_id = _run_id;
+	status.excitation_mode = _record_mode;
+	status.run_nav_state = _entry_nav;
+	status.max_interval_us = _profile.valid() ? _profile.maxIntervalUs() : 0;
+}
+
+bool McAutotuneAttitudeControl::stockControllerAvailable()
+{
+	vehicle_status_s vehicle{};
+
+	if (!_vehicle_status_sub.copy(&vehicle) || !hover_id::stockMcAvailable(vehicle, hrt_absolute_time())) {
+		return false;
+	}
+
+	_armed = vehicle.arming_state == vehicle_status_s::ARMING_STATE_ARMED;
+	return true;
+}
+
+bool McAutotuneAttitudeControl::hoverGainsReady(bool first)
+{
+	// Bind the run to the resolved coefficients, including the airspeed scale.
+	const auto refresh = [first](uORB::Subscription &sub, hover_rate_gains_s &bound) {
+		if (first) {
+			return sub.copy(&bound);
+		}
+
+		hover_rate_gains_s sample{};
+
+		if (sub.update(&sample)) {
+			if (sample.explicit_axes != bound.explicit_axes
+			    || memcmp(sample.p, bound.p, sizeof(sample.p)) || memcmp(sample.i, bound.i, sizeof(sample.i))
+			    || memcmp(sample.d, bound.d, sizeof(sample.d)) || memcmp(sample.ff, bound.ff, sizeof(sample.ff))) {
+				return false;
+			}
+
+			bound.timestamp = sample.timestamp;
+		}
+
+		return true;
+	};
+
+	if (!refresh(_motor_gains_sub, _motor_gains) || !refresh(_surface_gains_sub, _surface_gains)) {
+		return false;
+	}
+
+	if (!_motor_gains.timestamp || !_surface_gains.timestamp
+	    || hrt_elapsed_time(&_motor_gains.timestamp) > 300_ms || hrt_elapsed_time(&_surface_gains.timestamp) > 300_ms
+	    || _motor_gains.explicit_axes != 1 || _surface_gains.explicit_axes != 6) {
+		return false;
+	}
+
+	for (int axis = 0; axis < 3; ++axis) {
+		const auto &gains = axis == 0 ? _motor_gains : _surface_gains;
+
+		if (!PX4_ISFINITE(gains.p[axis]) || !PX4_ISFINITE(gains.i[axis])
+		    || !PX4_ISFINITE(gains.d[axis]) || !PX4_ISFINITE(gains.ff[axis])) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+void McAutotuneAttitudeControl::beginRecording(hrt_abstime now)
+{
+	_run_id = now;
+	_record_mode = _param_mc_at_exc.get() == 2 ? 2 : 1;
+	_profile = recordingSettings();
+	_previous_source = 0;
+	_last_publish = 0;
+	_last_run = 0;
+	_state = state::init;
+	_state_start_time = now;
+	vehicle_status_s vehicle{};
+	_vehicle_status_sub.copy(&vehicle);
+	_entry_nav = vehicle.nav_state;
+
+	// Also watch for missing callbacks. Never leave a stale request armed.
+	ScheduleOnInterval(20_ms);
+
+	if (!hover_id::supportedLayout() || !hoverGainsReady(true)) {
+		PX4_ERR("Check hover gains, tailsitter allocation and elevon lock");
+		finishRecording(now, hover_id::Status::STOP_CONFIG);
+		return;
+	}
+
+	if ((_param_mc_at_exc.get() != _record_mode) || _param_mc_at_apply.get() != 0
+	    || !_profile.valid()
+	    || !registerActuatorControlsCallback()) {
+		finishRecording(now, hover_id::Status::STOP_CONFIG);
+	}
+}
+
+void McAutotuneAttitudeControl::finishRecording(hrt_abstime now, uint8_t reason)
+{
+	_state = reason ? state::fail : state::complete;
+	_state_start_time = now;
+	hover_id::Status status{};
+	tagRecording(status);
+	status.timestamp = now;
+	status.state = static_cast<uint8_t>(_state);
+	status.reason = reason;
+	_autotune_attitude_control_status_pub.publish(status);
+}
+
+void McAutotuneAttitudeControl::handleRecording(hrt_abstime now)
+{
+	using Status = hover_id::Status;
+
+	if (_state == state::fail || _state == state::complete) {
+		if (now - _state_start_time >= 2_s) {
+			ScheduleClear();
+			_state = state::idle;
+			_run_id = 0;
+			_record_mode = 0;
+			stopAutotune();
+			Status idle{};
+			idle.timestamp = now;
+			_autotune_attitude_control_status_pub.publish(idle);
+		}
+
+		return;
+	}
+
+	const auto abort_run = [this, now](uint8_t reason) {
+		finishRecording(now, reason);
+	};
+
+	if (!_param_mc_at_start.get()) {
+		return abort_run(Status::STOP_CANCEL);
+	}
+
+	const auto settings = recordingSettings();
+
+	if (!hoverGainsReady() || _param_mc_at_exc.get() != _record_mode || _param_mc_at_apply.get() != 0
+	    || !settings.valid() || _profile.axes != settings.axes || fabsf(_profile.duration - settings.duration) > 0.f
+	    || fabsf(_profile.amplitude - settings.amplitude) > 0.f
+	    || (_record_mode == 2 && !_profile.sameSweepSettings(settings))) {
+		return abort_run(Status::STOP_CONFIG);
+	}
+
+	if (now - _run_id >= _profile.timeoutUs()) {
+		return abort_run(Status::STOP_TIMEOUT);
+	}
+
+	vehicle_status_s vehicle{};
+	vehicle_control_mode_s mode{};
+	vehicle_land_detected_s land{};
+	manual_control_setpoint_s pilot{};
+
+	if (!_vehicle_status_sub.copy(&vehicle) || !hover_id::inHover(vehicle, _entry_nav, hrt_absolute_time())
+	    || !_control_mode_sub.copy(&mode) || !mode.flag_armed || !mode.flag_control_attitude_enabled
+	    || !mode.flag_control_rates_enabled || hrt_elapsed_time(&mode.timestamp) > 1500_ms
+	    || !_land_sub.copy(&land) || land.landed || hrt_elapsed_time(&land.timestamp) > 1500_ms) {
+		return abort_run(Status::STOP_FLIGHT_STATE);
+	}
+
+	if (!_manual_control_setpoint_sub.copy(&pilot) || !hover_id::pilotCentered(pilot, hrt_absolute_time())) {
+		return abort_run(Status::STOP_PILOT);
+	}
+
+	hover_excitation_s applied{};
+
+	// Consume the newest acknowledgement even if the attitude loop ran faster.
+	const bool have_feedback = _applied_sub.copy(&applied);
+
+	for (unsigned i = 1; i < hover_excitation_s::ORB_QUEUE_LENGTH && _applied_sub.updated(); ++i) {
+		_applied_sub.copy(&applied);
+	}
+
+	if (have_feedback && applied.run_id == _run_id) {
+		if (applied.reason) {
+			return abort_run(applied.reason);
+		}
+
+		if (hrt_elapsed_time(&applied.timestamp) > 100_ms) {
+			return abort_run(Status::STOP_STALE);
+		}
+
+	} else if (now - _run_id > 250_ms) {
+		return abort_run(Status::STOP_STALE);
+	}
+
+	if (now - (_previous_source ? _previous_source : _run_id) > 100_ms) {
+		return abort_run(Status::STOP_STALE);
+	}
+
+	if (!torqueTrigger().updated()) {
+		return;
+	}
+
+	vehicle_torque_setpoint_s torque{};
+
+	if (!torqueTrigger().copy(&torque) || hrt_elapsed_time(&torque.timestamp) > 20_ms
+	    || (_previous_source && now - _previous_source > _profile.maxIntervalUs())) {
+		return abort_run(Status::STOP_STALE);
+	}
+
+	if (_record_mode == 1) {
+		// A still requires fresh motor, surface and gyro data for the offline fit.
+		vehicle_torque_setpoint_s motor{};
+		vehicle_angular_velocity_s gyro{};
+
+		if (!_vehicle_torque_setpoint_sub.copy(&motor) || !_vehicle_angular_velocity_sub.copy(&gyro)
+		    || hrt_elapsed_time(&motor.timestamp) > 20_ms || hrt_elapsed_time(&motor.timestamp_sample) > 20_ms
+		    || hrt_elapsed_time(&torque.timestamp_sample) > 20_ms || hrt_elapsed_time(&gyro.timestamp_sample) > 20_ms
+		    || !PX4_ISFINITE(motor.xyz[0]) || !PX4_ISFINITE(torque.xyz[1]) || !PX4_ISFINITE(torque.xyz[2])
+		    || !Vector3f(gyro.xyz).isAllFinite()) {
+			return abort_run(Status::STOP_STALE);
+		}
+	}
+
+	_previous_source = now;
+	Status status{};
+	status.timestamp = now;
+	tagRecording(status);
+	_profile.sample(now - _run_id, status);
+
+	if (status.state == Status::STATE_COMPLETE) {
+		finishRecording(now, Status::STOP_NONE);
+
+	} else {
+		_state = static_cast<state>(status.state);
+		_autotune_attitude_control_status_pub.publish(status);
+	}
+}
+
 void McAutotuneAttitudeControl::checkFilters()
 {
 	if (_interval_count > 1000) {
@@ -272,6 +532,14 @@ void McAutotuneAttitudeControl::updateStateMachine(hrt_abstime now)
 	switch (_state) {
 	case state::idle:
 		if (_param_mc_at_start.get()) {
+			// Stock AutoTune would write MC gains for all axes, including
+			// pitch and yaw which have no motor authority on this aircraft.
+			if (!stockControllerAvailable()) {
+				PX4_ERR("Check vehicle status. Two-motor tailsitters require A or C");
+				stopAutotune();
+				return;
+			}
+
 			if (registerActuatorControlsCallback()) {
 				_state = state::init;
 
@@ -384,7 +652,10 @@ void McAutotuneAttitudeControl::updateStateMachine(hrt_abstime now)
 		break;
 
 	case state::apply:
-		if ((_param_mc_at_apply.get() == 1)) {
+		if (_run_id || !stockControllerAvailable()) {
+			_state = state::fail;
+
+		} else if (_param_mc_at_apply.get() == 1) {
 			_state = state::wait_for_disarm;
 
 		} else if (_param_mc_at_apply.get() == 2) {
@@ -400,7 +671,11 @@ void McAutotuneAttitudeControl::updateStateMachine(hrt_abstime now)
 		break;
 
 	case state::wait_for_disarm:
-		if (!_armed) {
+		if (_run_id || !stockControllerAvailable()) {
+			_state = state::fail;
+			_state_start_time = now;
+
+		} else if (!_armed) {
 			saveGainsToParams();
 			_state = state::complete;
 			_state_start_time = now;
@@ -499,7 +774,7 @@ void McAutotuneAttitudeControl::revertParamGains()
 
 bool McAutotuneAttitudeControl::registerActuatorControlsCallback()
 {
-	if (!_vehicle_torque_setpoint_sub.registerCallback()) {
+	if (!torqueTrigger().registerCallback()) {
 		PX4_ERR("callback registration failed");
 		return false;
 	}
@@ -583,6 +858,7 @@ void McAutotuneAttitudeControl::stopAutotune()
 	_param_mc_at_start.set(false);
 	_param_mc_at_start.commit();
 	_vehicle_torque_setpoint_sub.unregisterCallback();
+	_surface_torque_sub.unregisterCallback();
 }
 
 const Vector3f McAutotuneAttitudeControl::getIdentificationSignal()

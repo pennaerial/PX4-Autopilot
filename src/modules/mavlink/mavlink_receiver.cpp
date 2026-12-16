@@ -60,6 +60,7 @@
 #include "mavlink_command_sender.h"
 #include "mavlink_main.h"
 #include "mavlink_receiver.h"
+#include <lib/system_identification/HoverAllocation.hpp>
 
 #include <lib/drivers/device/Device.hpp> // For DeviceId union
 #include <containers/LockGuard.hpp>
@@ -623,6 +624,50 @@ void MavlinkReceiver::handle_message_command_both(mavlink_message_t *msg, const 
 		autotune_attitude_control_status_s status{};
 		_autotune_attitude_control_status_sub.copy(&status);
 
+		// A/C are explicit logging-only sessions. A stop must never fall
+		// through to start, including after a transition or a delayed retry.
+		const param_t selection = param_find("MC_AT_EXC");
+		int32_t method = 0;
+
+		if (selection != PARAM_INVALID) {
+			param_get(selection, &method);
+		}
+
+		if (method != 0 || status.excitation_mode != 0) {
+			const hrt_abstime now = hrt_absolute_time();
+			const bool recent = _last_hover_autotune_command && (now - _last_hover_autotune_command < 3_s);
+			_last_hover_autotune_command = now;
+
+			if (fabsf(vehicle_command.param1) < FLT_EPSILON) {
+				const param_t start = param_find("MC_AT_START");
+				const int32_t stop = 0;
+				const bool accepted = start != PARAM_INVALID && param_set(start, &stop) == 0;
+				acknowledge(msg->sysid, msg->compid, cmd_mavlink.command, accepted ? vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED :
+					    vehicle_command_ack_s::VEHICLE_CMD_RESULT_FAILED, 0);
+				return;
+			}
+
+			if (!(fabsf(vehicle_command.param1 - 1.f) < FLT_EPSILON)) {
+				acknowledge(msg->sysid, msg->compid, cmd_mavlink.command, vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED, 0);
+				return;
+			}
+
+			if (status.state == autotune_attitude_control_status_s::STATE_IDLE) {
+				vehicle_status_s current{};
+				int32_t apply = -1;
+				int32_t enabled = 0;
+
+				if (recent || (method != 1 && method != 2) || !_vehicle_status_sub.copy(&current)
+				    || !current.is_vtol_tailsitter || current.in_transition_mode
+				    || current.vehicle_type != vehicle_status_s::VEHICLE_TYPE_ROTARY_WING
+				    || param_get(param_find("MC_AT_APPLY"), &apply) != 0 || apply != 0
+				    || param_get(param_find("MC_AT_EN"), &enabled) != 0 || !enabled) {
+					acknowledge(msg->sysid, msg->compid, cmd_mavlink.command, vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED, 0);
+					return;
+				}
+			}
+		}
+
 		// if not busy enable via the parameter
 		// do not check the return value of the uORB copy above because the module
 		// starts publishing only when MC_AT_START is set
@@ -630,7 +675,8 @@ void MavlinkReceiver::handle_message_command_both(mavlink_message_t *msg, const 
 			vehicle_status_s vehicle_status{};
 			_vehicle_status_sub.copy(&vehicle_status);
 
-			if (!vehicle_status.in_transition_mode) {
+			if (!vehicle_status.in_transition_mode && (!method || (vehicle_status.is_vtol_tailsitter
+					&& vehicle_status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING))) {
 				param_t atune_start;
 
 				switch (vehicle_status.vehicle_type) {
@@ -640,6 +686,12 @@ void MavlinkReceiver::handle_message_command_both(mavlink_message_t *msg, const 
 					break;
 
 				case vehicle_status_s::VEHICLE_TYPE_ROTARY_WING:
+					if (!method && !hover_id::stockMcAvailable(vehicle_status, hrt_absolute_time())) {
+						acknowledge(msg->sysid, msg->compid, cmd_mavlink.command,
+							    vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED, 0);
+						return;
+					}
+
 					atune_start = param_find("MC_AT_START");
 
 					break;
@@ -654,7 +706,7 @@ void MavlinkReceiver::handle_message_command_both(mavlink_message_t *msg, const 
 
 				} else {
 					int32_t start = 1;
-					param_set(atune_start, &start);
+					has_module = param_set(atune_start, &start) == 0;
 				}
 
 			} else {

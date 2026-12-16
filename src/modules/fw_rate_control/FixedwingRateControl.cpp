@@ -55,6 +55,10 @@ FixedwingRateControl::FixedwingRateControl(bool vtol) :
 	parameters_update();
 
 	_rate_ctrl_status_pub.advertise();
+
+	if (vtol) {
+		_hover_gains_pub.advertise();
+	}
 }
 
 FixedwingRateControl::~FixedwingRateControl()
@@ -76,6 +80,15 @@ FixedwingRateControl::init()
 int
 FixedwingRateControl::parameters_update()
 {
+	_hover_integral_enabled = false;
+
+	if (_param_fw_hov_p_i.get() > 0.f || _param_fw_hov_y_i.get() > 0.f) {
+		// Some non-VTOL builds have no elevon lock parameter.
+		const param_t lock = param_find("VT_ELEV_MC_LOCK");
+		int32_t locked = 1;
+		_hover_integral_enabled = lock != PARAM_INVALID && param_get(lock, &locked) == 0 && !locked;
+	}
+
 	_rate_control.setIntegratorLimit(
 		Vector3f(_param_fw_rr_imax.get(), _param_fw_pr_imax.get(), _param_fw_yr_imax.get()));
 
@@ -213,6 +226,36 @@ void FixedwingRateControl::updateRateGains(bool back_transition)
 	const Vector3f rate_i(_param_fw_rr_i.get(), _param_fw_pr_i.get(), _param_fw_yr_i.get());
 	_rate_control.setPidGains(rate_p, rate_i, rate_d);
 	_rate_control.setFeedForwardGain(rate_ff / _airspeed_scaling);
+
+	if (!hover) {
+		_last_hover_gains = 0;
+
+	} else if (!_last_hover_gains || hrt_elapsed_time(&_last_hover_gains) >= 100_ms) {
+		// Use the same vectors as the PID, in hover axis order. Rotation signs
+		// cancel between the rate error and the output in the yaw channel.
+		hover_rate_gains_s gains{};
+		gains.timestamp = hrt_absolute_time();
+		_last_hover_gains = gains.timestamp;
+		const float s2 = _airspeed_scaling * _airspeed_scaling;
+		gains.p[1] = rate_p(1) * s2;
+		gains.p[2] = rate_p(0) * s2;
+		gains.i[1] = _param_fw_hov_p_i.get() * s2;
+		gains.i[2] = _param_fw_hov_y_i.get() * s2;
+		gains.d[1] = rate_d(1) * s2;
+		gains.d[2] = rate_d(0) * s2;
+		gains.ff[1] = rate_ff(1) * _airspeed_scaling;
+		gains.ff[2] = rate_ff(0) * _airspeed_scaling;
+
+		if (_param_fw_hov_p_p.get() >= 0.f && _param_fw_hov_p_d.get() >= 0.f && _param_fw_hov_p_ff.get() >= 0.f) {
+			gains.explicit_axes |= 2;
+		}
+
+		if (_param_fw_hov_y_p.get() >= 0.f && _param_fw_hov_y_d.get() >= 0.f && _param_fw_hov_y_ff.get() >= 0.f) {
+			gains.explicit_axes |= 4;
+		}
+
+		_hover_gains_pub.publish(gains);
+	}
 }
 
 float FixedwingRateControl::get_airspeed_and_update_scaling()
@@ -294,6 +337,7 @@ void FixedwingRateControl::Run()
 			parameters_update();
 		}
 
+		const hrt_abstime previous_sample = _last_run;
 		float dt = 0.f;
 
 		static constexpr float DT_MIN = 0.002f;
@@ -343,6 +387,18 @@ void FixedwingRateControl::Run()
 
 		if (!back_transition || !_vcontrol_mode.flag_control_rates_enabled || _landed) {
 			_back_pitch_integral = {};
+		}
+
+		const bool hover_i = _hover_integral_enabled && _vehicle_status.is_vtol_tailsitter
+				     && _vehicle_status.is_vtol && !_vehicle_status.in_transition_mode
+				     && _vehicle_status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING
+				     && _vcontrol_mode.flag_armed && _vcontrol_mode.flag_control_rates_enabled && !_landed
+				     && previous_sample && angular_velocity.timestamp_sample > previous_sample
+				     && angular_velocity.timestamp_sample - previous_sample <= 40_ms
+				     && hrt_elapsed_time(&angular_velocity.timestamp_sample) <= 40_ms;
+
+		if (!hover_i) {
+			_hover_integral.reset();
 		}
 
 		/* if we are in rotary wing mode, do nothing */
@@ -396,6 +452,8 @@ void FixedwingRateControl::Run()
 			// Set saturation flags for control surface controlled axes
 			if (_control_allocator_status_subs[_vehicle_status.is_vtol ? 1 : 0].update(&control_allocator_status)) {
 				_surface_pitch_unallocated = control_allocator_status.unallocated_torque[1];
+				_surface_yaw_unallocated = control_allocator_status.unallocated_torque[2];
+				_surface_status_time = control_allocator_status.timestamp;
 
 				for (size_t i = 0; i < 3; i++) {
 					if (!diffthr_enabled(i)) {
@@ -430,7 +488,7 @@ void FixedwingRateControl::Run()
 			}
 
 			// Tailsitter: the fixed-wing trims are for wing-borne flight. In hover the surfaces are driven from
-			// MC rate setpoints without an integrator, so a trim offset would turn into a steady attitude error.
+			// MC rate setpoints with hover integration off by default. Avoid a steady attitude error from trim.
 			// Fade the trims with attitude outside fixed-wing mode: full with the nose horizontal, zero with it
 			// vertical, so they change smoothly through the transitions instead of stepping at a mode switch.
 			if (_vehicle_status.is_vtol_tailsitter) {
@@ -465,6 +523,21 @@ void FixedwingRateControl::Run()
 						_landed);
 
 				Vector3f control_u = angular_acceleration_setpoint * _airspeed_scaling * _airspeed_scaling;
+
+				// Keep the standard FW integrator resets and the back-transition state independent.
+				if (hover_i) {
+					if (_rates_sp.reset_integral || !_rates_sp.timestamp || hrt_elapsed_time(&_rates_sp.timestamp) > 100_ms
+					    || !_surface_status_time || hrt_elapsed_time(&_surface_status_time) > 100_ms
+					    || !control_u.isAllFinite() || !trim.isAllFinite()) {
+						_hover_integral.reset();
+
+					} else {
+						_hover_integral.apply(control_u, trim, body_rates_setpoint - rates, dt,
+								      _airspeed_scaling, _param_fw_hov_p_i.get(), _param_fw_hov_y_i.get(),
+								      _param_fw_pr_imax.get(), _param_fw_rr_imax.get(),
+								      _surface_pitch_unallocated, _surface_yaw_unallocated);
+					}
+				}
 
 				if (back_transition && !_landed) {
 					if (_rates_sp.reset_integral || !control_u.isAllFinite()) {
@@ -512,7 +585,13 @@ void FixedwingRateControl::Run()
 			// publish rate controller status
 			rate_ctrl_status_s rate_ctrl_status{};
 			_rate_control.getRateControlStatus(rate_ctrl_status);
-			if (back_transition) {
+
+			if (hover_i) {
+				// rate_ctrl_status uses the FW controller frame for this instance.
+				rate_ctrl_status.rollspeed_integ = _hover_integral.roll.output();
+				rate_ctrl_status.pitchspeed_integ = _hover_integral.pitch.output();
+
+			} else if (back_transition) {
 				rate_ctrl_status.pitchspeed_integ = _back_pitch_integral.output;
 			}
 

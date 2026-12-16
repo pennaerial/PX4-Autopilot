@@ -47,7 +47,11 @@
 #include <px4_platform_common/module.h>
 #include <px4_platform_common/module_params.h>
 #include <px4_platform_common/posix.h>
-#include <px4_platform_common/px4_work_queue/WorkItem.hpp>
+#include <px4_platform_common/px4_work_queue/ScheduledWorkItem.hpp>
+#include <lib/system_identification/HoverSweep.hpp>
+#include <uORB/topics/hover_excitation.h>
+#include <uORB/topics/vehicle_control_mode.h>
+#include <uORB/topics/vehicle_land_detected.h>
 #include <uORB/Publication.hpp>
 #include <uORB/Subscription.hpp>
 #include <uORB/SubscriptionCallback.hpp>
@@ -58,12 +62,13 @@
 #include <uORB/topics/vehicle_angular_velocity.h>
 #include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/vehicle_torque_setpoint.h>
+#include <uORB/topics/hover_rate_gains.h>
 #include <mathlib/mathlib.h>
 
 using namespace time_literals;
 
 class McAutotuneAttitudeControl : public ModuleBase<McAutotuneAttitudeControl>, public ModuleParams,
-	public px4::WorkItem
+	public px4::ScheduledWorkItem
 {
 public:
 	McAutotuneAttitudeControl();
@@ -89,6 +94,20 @@ private:
 	void reset();
 
 	void checkFilters();
+	void beginRecording(hrt_abstime now);
+	void handleRecording(hrt_abstime now);
+	void finishRecording(hrt_abstime now, uint8_t reason);
+	void tagRecording(autotune_attitude_control_status_s &status) const;
+	hover_id::TimedProfile recordingSettings() const;
+
+	uORB::Subscription _control_mode_sub{ORB_ID(vehicle_control_mode)};
+	uORB::Subscription _land_sub{ORB_ID(vehicle_land_detected)};
+	uORB::Subscription _applied_sub{ORB_ID(hover_excitation)};
+	hover_id::TimedProfile _profile{};
+	hrt_abstime _run_id{0};
+	hrt_abstime _previous_source{0};
+	uint8_t _record_mode{0};
+	uint8_t _entry_nav{0};
 
 	void updateStateMachine(hrt_abstime now);
 	bool registerActuatorControlsCallback();
@@ -103,6 +122,20 @@ private:
 	const matrix::Vector3f getIdentificationSignal();
 
 	uORB::SubscriptionCallbackWorkItem _vehicle_torque_setpoint_sub{this, ORB_ID(vehicle_torque_setpoint)};
+	uORB::SubscriptionCallbackWorkItem _surface_torque_sub{this, ORB_ID(vehicle_torque_setpoint), 1};
+	uORB::Subscription _motor_gains_sub{ORB_ID(hover_motor_gains)};
+	uORB::Subscription _surface_gains_sub{ORB_ID(hover_surface_gains)};
+	hover_rate_gains_s _motor_gains{};
+	hover_rate_gains_s _surface_gains{};
+
+	// VTOL publishes motor then surface torque. Wake only after both for A.
+	uORB::SubscriptionCallbackWorkItem &torqueTrigger()
+	{
+		return _record_mode == 1 ? _surface_torque_sub : _vehicle_torque_setpoint_sub;
+	}
+
+	bool hoverGainsReady(bool first = false);
+	bool stockControllerAvailable();
 	uORB::SubscriptionCallbackWorkItem _parameter_update_sub{this, ORB_ID(parameter_update)};
 
 	uORB::Subscription _actuator_controls_status_sub{ORB_ID(actuator_controls_status_0)};
@@ -177,6 +210,15 @@ private:
 	perf_counter_t _cycle_perf{perf_alloc(PC_ELAPSED, MODULE_NAME": cycle time")};
 
 	DEFINE_PARAMETERS(
+		(ParamInt<px4::params::MC_AT_EXC>) _param_mc_at_exc,
+		(ParamFloat<px4::params::MC_AT_SW_AMP>) _param_mc_at_sw_amp,
+		(ParamFloat<px4::params::MC_AT_SW_R_AMP>) _param_mc_at_sw_r_amp,
+		(ParamFloat<px4::params::MC_AT_SW_P_AMP>) _param_mc_at_sw_p_amp,
+		(ParamFloat<px4::params::MC_AT_SW_Y_AMP>) _param_mc_at_sw_y_amp,
+		(ParamFloat<px4::params::MC_AT_SW_F0>) _param_mc_at_sw_f0,
+		(ParamFloat<px4::params::MC_AT_SW_F1>) _param_mc_at_sw_f1,
+		(ParamFloat<px4::params::MC_AT_SW_TIME>) _param_mc_at_sw_time,
+		(ParamInt<px4::params::MC_AT_SW_AXES>) _param_mc_at_sw_axes,
 		(ParamBool<px4::params::MC_AT_START>) _param_mc_at_start,
 		(ParamFloat<px4::params::MC_AT_SYSID_AMP>) _param_mc_at_sysid_amp,
 		(ParamInt<px4::params::MC_AT_APPLY>) _param_mc_at_apply,

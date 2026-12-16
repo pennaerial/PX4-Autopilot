@@ -51,6 +51,69 @@
 PARAM_DEFINE_FLOAT(MC_ROLLRATE_P, 0.15f);
 
 /**
+ * Tailsitter hover roll rate P gain
+ *
+ * Use -1 to inherit MC_ROLLRATE_P. Zero disables this term.
+ * MC_HOV_R_K scales P, I and D only.
+ *
+ * @min -1.0
+ * @max 0.5
+ * @decimal 3
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(MC_HOV_R_P, -1.0f);
+
+/**
+ * Tailsitter hover roll rate I gain
+ *
+ * Use -1 to inherit MC_ROLLRATE_I. Zero disables this term.
+ * MC_HOV_R_K scales P, I and D only.
+ *
+ * @min -1.0
+ * @decimal 3
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(MC_HOV_R_I, -1.0f);
+
+/**
+ * Tailsitter hover roll rate D gain
+ *
+ * Use -1 to inherit MC_ROLLRATE_D. Zero disables this term.
+ * MC_HOV_R_K scales P, I and D only.
+ *
+ * @min -1.0
+ * @max 0.01
+ * @decimal 4
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(MC_HOV_R_D, -1.0f);
+
+/**
+ * Tailsitter hover roll rate feedforward
+ *
+ * Use -1 to inherit MC_ROLLRATE_FF. Zero disables this term.
+ * Feedforward is independent of MC_HOV_R_K.
+ *
+ * @min -1.0
+ * @decimal 4
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(MC_HOV_R_FF, -1.0f);
+
+/**
+ * Tailsitter hover roll rate controller gain
+ *
+ * Use -1 to inherit MC_ROLLRATE_K. Zero disables roll PID feedback.
+ * MC_HOV_R_K scales P, I and D only.
+ *
+ * @min -1.0
+ * @max 5.0
+ * @decimal 3
+ * @group Multicopter Rate Control
+ */
+PARAM_DEFINE_FLOAT(MC_HOV_R_K, -1.0f);
+
+/**
  * Roll rate I gain
  *
  * Roll rate integral gain. Can be set to compensate static thrust difference or gravity center offset.

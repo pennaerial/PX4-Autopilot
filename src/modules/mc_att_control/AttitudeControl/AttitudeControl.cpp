@@ -52,7 +52,7 @@ void AttitudeControl::setProportionalGain(const matrix::Vector3f &proportional_g
 	}
 }
 
-matrix::Vector3f AttitudeControl::update(const Quatf &q) const
+matrix::Vector3f AttitudeControl::update(const Quatf &q, HoverFeedback *hover) const
 {
 	Quatf qd = _attitude_setpoint_q;
 
@@ -103,6 +103,24 @@ matrix::Vector3f AttitudeControl::update(const Quatf &q) const
 	// such that it can be added to the rates setpoint.
 	if (std::isfinite(_yawspeed_setpoint)) {
 		rate_setpoint += q.inversed().dcm_z() * _yawspeed_setpoint;
+	}
+
+	// Keep the original P + yaw feedforward path intact when disabled.
+	if (hover) {
+		for (int i = 0; i < 3; ++i) {
+			if (i == 2 && _yaw_w <= 1e-4f) {
+				hover->integral[i].reset();
+				continue;
+			}
+
+			if (hover->gain_i(i) > 0.f) {
+				rate_setpoint(i) += hover->integral[i].update(hover->gain_i(i), eq(i), hover->dt,
+						     rate_setpoint(i), _rate_limit(i), _rate_limit(i), hover->unallocated(i));
+
+			} else {
+				hover->integral[i].reset();
+			}
+		}
 	}
 
 	// limit rates

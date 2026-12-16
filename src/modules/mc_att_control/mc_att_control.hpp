@@ -44,10 +44,14 @@
 #include <uORB/Publication.hpp>
 #include <uORB/Subscription.hpp>
 #include <uORB/SubscriptionCallback.hpp>
+#include <uORB/SubscriptionMultiArray.hpp>
+#include <uORB/topics/control_allocator_status.h>
 #include <uORB/topics/manual_control_setpoint.h>
 #include <uORB/topics/parameter_update.h>
 #include <uORB/topics/autotune_attitude_control_status.h>
+#include <uORB/topics/hover_excitation.h>
 #include <uORB/topics/hover_thrust_estimate.h>
+#include <uORB/topics/vehicle_angular_velocity.h>
 #include <uORB/topics/vehicle_attitude.h>
 #include <uORB/topics/vehicle_attitude_setpoint.h>
 #include <uORB/topics/vehicle_control_mode.h>
@@ -88,6 +92,14 @@ private:
 	 * initialize some vectors/matrices from parameters
 	 */
 	void parameters_updated();
+	void updateHoverSaturation();
+	void applyExcitation(const autotune_attitude_control_status_s &request, matrix::Vector3f &rates,
+			     bool valid_sample, uint64_t now);
+	uORB::Publication<hover_excitation_s> _excitation_pub{ORB_ID(hover_excitation)};
+	hover_excitation_s _applied{};
+	uint8_t _stop_reason{0};
+	uint8_t _hover_nav{0};
+	hrt_abstime _hover_status_time{0};
 
 	float throttle_curve(float throttle_stick_input);
 
@@ -97,6 +109,7 @@ private:
 	void generate_attitude_setpoint(const matrix::Quatf &q, float dt);
 
 	AttitudeControl _attitude_control; /**< class for attitude control calculations */
+	AttitudeControl::HoverFeedback _hover_feedback{};
 	StickYaw _stick_yaw{this};
 
 	uORB::SubscriptionInterval _parameter_update_sub{ORB_ID(parameter_update), 1_s};
@@ -110,6 +123,8 @@ private:
 	uORB::Subscription _vehicle_local_position_sub{ORB_ID(vehicle_local_position)};
 	uORB::Subscription _vehicle_status_sub{ORB_ID(vehicle_status)};
 
+	uORB::SubscriptionMultiArray<control_allocator_status_s, 2> _hover_allocators{ORB_ID::control_allocator_status};
+	uORB::Subscription _angular_velocity_sub{ORB_ID(vehicle_angular_velocity)};
 	uORB::SubscriptionCallbackWorkItem _vehicle_attitude_sub{this, ORB_ID(vehicle_attitude)};
 
 	uORB::Publication<vehicle_rates_setpoint_s>     _vehicle_rates_setpoint_pub{ORB_ID(vehicle_rates_setpoint)};    /**< rate setpoint publication */
@@ -155,6 +170,9 @@ private:
 		(ParamFloat<px4::params::MC_PITCH_P>)       _param_mc_pitch_p,
 		(ParamFloat<px4::params::MC_YAW_P>)         _param_mc_yaw_p,
 		(ParamFloat<px4::params::MC_YAW_WEIGHT>)    _param_mc_yaw_weight,
+		(ParamFloat<px4::params::MC_HOV_ROLL_I>) _param_mc_hov_roll_i,
+		(ParamFloat<px4::params::MC_HOV_PITCH_I>) _param_mc_hov_pitch_i,
+		(ParamFloat<px4::params::MC_HOV_YAW_I>) _param_mc_hov_yaw_i,
 
 		(ParamFloat<px4::params::MC_ROLLRATE_MAX>)  _param_mc_rollrate_max,
 		(ParamFloat<px4::params::MC_PITCHRATE_MAX>) _param_mc_pitchrate_max,

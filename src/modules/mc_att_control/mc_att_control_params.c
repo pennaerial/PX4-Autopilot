@@ -79,6 +79,42 @@ PARAM_DEFINE_FLOAT(MC_PITCH_P, 4.0f);
 PARAM_DEFINE_FLOAT(MC_YAW_P, 2.8f);
 
 /**
+ * Tailsitter hover roll attitude integral gain
+ *
+ * Integrates weighted attitude error into a bounded rate request.
+ * Only active in airborne tailsitter hover. Zero disables this term.
+ *
+ * @min 0
+ * @decimal 4
+ * @group Multicopter Attitude Control
+ */
+PARAM_DEFINE_FLOAT(MC_HOV_ROLL_I, 0.0f);
+
+/**
+ * Tailsitter hover pitch attitude integral gain
+ *
+ * Integrates weighted attitude error into a bounded rate request.
+ * Only active in airborne tailsitter hover. Zero disables this term.
+ *
+ * @min 0
+ * @decimal 4
+ * @group Multicopter Attitude Control
+ */
+PARAM_DEFINE_FLOAT(MC_HOV_PITCH_I, 0.0f);
+
+/**
+ * Tailsitter hover yaw attitude integral gain
+ *
+ * Integrates weighted attitude error into a bounded rate request.
+ * Only active in airborne tailsitter hover. Zero disables this term.
+ *
+ * @min 0
+ * @decimal 4
+ * @group Multicopter Attitude Control
+ */
+PARAM_DEFINE_FLOAT(MC_HOV_YAW_I, 0.0f);
+
+/**
  * Yaw weight
  *
  * A fraction [0,1] deprioritizing yaw compared to roll and pitch in non-linear attitude control.

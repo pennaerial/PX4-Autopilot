@@ -60,6 +60,7 @@
 #include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/vehicle_thrust_setpoint.h>
 #include <uORB/topics/vehicle_torque_setpoint.h>
+#include <uORB/topics/hover_rate_gains.h>
 
 using namespace time_literals;
 
@@ -87,6 +88,11 @@ private:
 	 * initialize some vectors/matrices from parameters
 	 */
 	void parameters_updated();
+	void updateRateGains(bool hover);
+
+	bool _hover_rates{false};
+	hover_rate_gains_s _hover_gains{};
+	uORB::Publication<hover_rate_gains_s> _hover_gains_pub{ORB_ID(hover_motor_gains)};
 
 	void updateActuatorControlsStatus(const vehicle_torque_setpoint_s &vehicle_torque_setpoint, float dt);
 
@@ -133,6 +139,12 @@ private:
 	AlphaFilter<float> _output_lpf_yaw;
 
 	DEFINE_PARAMETERS(
+		(ParamFloat<px4::params::MC_HOV_R_P>) _param_mc_hov_r_p,
+		(ParamFloat<px4::params::MC_HOV_R_I>) _param_mc_hov_r_i,
+		(ParamFloat<px4::params::MC_HOV_R_D>) _param_mc_hov_r_d,
+		(ParamFloat<px4::params::MC_HOV_R_FF>) _param_mc_hov_r_ff,
+		(ParamFloat<px4::params::MC_HOV_R_K>) _param_mc_hov_r_k,
+
 		(ParamFloat<px4::params::MC_ROLLRATE_P>) _param_mc_rollrate_p,
 		(ParamFloat<px4::params::MC_ROLLRATE_I>) _param_mc_rollrate_i,
 		(ParamFloat<px4::params::MC_RR_INT_LIM>) _param_mc_rr_int_lim,

@@ -43,3 +43,19 @@ uint8 STATE_TEST = 13                     # Test gains in closed-loop
 uint8 STATE_COMPLETE = 14                 # Tuning completed successfully
 uint8 STATE_FAIL = 15                     # Tuning failed (model invalid or controller unstable)
 uint8 STATE_WAIT_FOR_DISARM = 16          # Waiting for disarm before finalizing
+
+# Nonzero only for opt-in tailsitter data collection. No gain writes.
+uint64 run_id                 # [us] Start timestamp
+uint32 max_interval_us        # [us] Maximum interval for a fresh excitation request
+uint8 excitation_mode         # MC_AT_EXC
+uint8 run_nav_state           # Navigation state at start
+uint8 reason                  # STOP_*
+uint8 STOP_NONE = 0
+uint8 STOP_CONFIG = 1
+uint8 STOP_PILOT = 2
+uint8 STOP_FLIGHT_STATE = 3
+uint8 STOP_STALE = 4
+uint8 STOP_LIMIT = 5
+uint8 STOP_TIMEOUT = 6
+uint8 STOP_NATIVE = 7         # Reserved for legacy estimator-driven logs
+uint8 STOP_CANCEL = 8

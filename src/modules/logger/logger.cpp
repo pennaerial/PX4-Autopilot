@@ -34,6 +34,7 @@
 #include <px4_platform_common/px4_config.h>
 #include <px4_platform_common/console_buffer.h>
 #include "logged_topics.h"
+#include <uORB/topics/hover_excitation.h>
 #include "logger.h"
 #include "messages.h"
 
@@ -756,7 +757,11 @@ void Logger::run()
 				 */
 				const bool try_to_subscribe = (sub_idx == next_subscribe_topic_index);
 
-				if (copy_if_updated(sub_idx, _msg_buffer + sizeof(ulog_message_data_s), try_to_subscribe)) {
+				// The hover reference is queued. Drain short bursts without
+				// changing the scheduling or subscription policy for other topics.
+				unsigned budget = sub.get_topic() == ORB_ID(hover_excitation) ? hover_excitation_s::ORB_QUEUE_LENGTH : 1;
+
+				while (budget-- && copy_if_updated(sub_idx, _msg_buffer + sizeof(ulog_message_data_s), try_to_subscribe)) {
 					// each message consists of a header followed by an orb data object
 					const size_t msg_size = sizeof(ulog_message_data_s) + sub.get_topic()->o_size_no_padding;
 					const uint16_t write_msg_size = static_cast<uint16_t>(msg_size - ULOG_MSG_HEADER_LEN);

@@ -67,7 +67,7 @@ PARAM_DEFINE_INT32(MC_AT_EN, 0);
 PARAM_DEFINE_INT32(MC_AT_START, 0);
 
 /**
- * Amplitude of the injected signal
+ * Step amplitude for stock AutoTune and timed hover steps (A)
  *
  * @min 0.1
  * @max 6.0
@@ -104,3 +104,121 @@ PARAM_DEFINE_INT32(MC_AT_APPLY, 1);
  * @group Autotune
  */
 PARAM_DEFINE_FLOAT(MC_AT_RISE_TIME, 0.14);
+
+/**
+ * Tailsitter hover excitation source
+ *
+ * Select before starting MC AutoTune. A and C require MC_AT_APPLY=0. Both use MC_AT_SW_TIME and MC_AT_SW_AXES.
+ * Neither runs onboard identification or writes gains.
+ *
+ * @value 0 Normal PX4 AutoTune (unavailable on two-motor tailsitters)
+ * @value 1 A - Timed PX4 steps, logging only
+ * @value 2 C - Log sine sweep, logging only
+ * @min 0
+ * @max 2
+ * @group Autotune
+ */
+PARAM_DEFINE_INT32(MC_AT_EXC, 0);
+
+/**
+ * Hover sweep default and maximum peak rate
+ *
+ * Zero rejects the sweep request. Timed steps use MC_AT_SYSID_AMP independently.
+ *
+ * @unit rad/s
+ * @min 0
+ * @decimal 3
+ * @group Autotune
+ */
+PARAM_DEFINE_FLOAT(MC_AT_SW_AMP, 0.0f);
+
+/**
+ * Hover roll sweep peak override
+ *
+ * Option C only, in both directions. Zero inherits MC_AT_SW_AMP.
+ * Values above MC_AT_SW_AMP reject the pass, even on an unselected axis.
+ *
+ * @unit rad/s
+ * @min 0
+ * @decimal 3
+ * @group Autotune
+ */
+PARAM_DEFINE_FLOAT(MC_AT_SW_R_AMP, 0.0f);
+
+/**
+ * Hover pitch sweep peak override
+ *
+ * Option C only, in both directions. Zero inherits MC_AT_SW_AMP.
+ * Values above MC_AT_SW_AMP reject the pass, even on an unselected axis.
+ *
+ * @unit rad/s
+ * @min 0
+ * @decimal 3
+ * @group Autotune
+ */
+PARAM_DEFINE_FLOAT(MC_AT_SW_P_AMP, 0.0f);
+
+/**
+ * Hover yaw sweep peak override
+ *
+ * Option C only, in both directions. Zero inherits MC_AT_SW_AMP.
+ * Values above MC_AT_SW_AMP reject the pass, even on an unselected axis.
+ *
+ * @unit rad/s
+ * @min 0
+ * @decimal 3
+ * @group Autotune
+ */
+PARAM_DEFINE_FLOAT(MC_AT_SW_Y_AMP, 0.0f);
+
+/**
+ * Hover sweep initial frequency
+ *
+ * Must be lower than the final frequency.
+ *
+ * @unit Hz
+ * @min 0.1
+ * @decimal 2
+ * @group Autotune
+ */
+PARAM_DEFINE_FLOAT(MC_AT_SW_F0, 0.3f);
+
+/**
+ * Hover sweep final frequency
+ *
+ * Requires at least eight control updates per cycle.
+ *
+ * @unit Hz
+ * @max 25
+ * @decimal 2
+ * @group Autotune
+ */
+PARAM_DEFINE_FLOAT(MC_AT_SW_F1, 12.0f);
+
+/**
+ * Hover excitation duration per axis (A and C)
+ *
+ * One start runs the selected axes once, with a 2 s pause after each.
+ * A must fit within 89 s. C times out 1 s after its scheduled end.
+ *
+ * @unit s
+ * @min 4
+ * @max 87
+ * @decimal 1
+ * @group Autotune
+ */
+PARAM_DEFINE_FLOAT(MC_AT_SW_TIME, 26.0f);
+
+/**
+ * Hover excitation axes (A and C)
+ *
+ * Each selected axis runs once in roll, pitch, yaw order.
+ *
+ * @bit 0 Roll
+ * @bit 1 Pitch
+ * @bit 2 Yaw
+ * @min 1
+ * @max 7
+ * @group Autotune
+ */
+PARAM_DEFINE_INT32(MC_AT_SW_AXES, 7);

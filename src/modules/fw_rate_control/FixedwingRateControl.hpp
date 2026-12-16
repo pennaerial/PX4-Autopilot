@@ -53,6 +53,7 @@
 #include <uORB/Subscription.hpp>
 #include <uORB/SubscriptionMultiArray.hpp>
 #include <uORB/SubscriptionCallback.hpp>
+#include "HoverSurfaceIntegral.hpp"
 #include <uORB/topics/actuator_controls_status.h>
 #include <uORB/topics/airspeed_validated.h>
 #include <uORB/topics/battery_status.h>
@@ -69,6 +70,7 @@
 #include <uORB/topics/vehicle_status.h>
 #include <uORB/topics/vehicle_thrust_setpoint.h>
 #include <uORB/topics/vehicle_torque_setpoint.h>
+#include <uORB/topics/hover_rate_gains.h>
 
 using matrix::Eulerf;
 using matrix::Quatf;
@@ -144,6 +146,12 @@ private:
 		bool active{false};
 	} _back_pitch_integral;
 	float _surface_pitch_unallocated{0.f};
+	float _surface_yaw_unallocated{0.f};
+	hrt_abstime _surface_status_time{0};
+	HoverSurfaceIntegral _hover_integral{};
+	hrt_abstime _last_hover_gains{};
+	uORB::Publication<hover_rate_gains_s> _hover_gains_pub{ORB_ID(hover_surface_gains)};
+	bool _hover_integral_enabled{false};
 
 	bool _landed{true};
 
@@ -202,6 +210,8 @@ private:
 		(ParamFloat<px4::params::FW_PR_D>) _param_fw_pr_d,
 
 		(ParamFloat<px4::params::FW_HOV_P_P>) _param_fw_hov_p_p,
+		(ParamFloat<px4::params::FW_HOV_P_I>) _param_fw_hov_p_i,
+		(ParamFloat<px4::params::FW_HOV_Y_I>) _param_fw_hov_y_i,
 		(ParamFloat<px4::params::FW_BTRANS_P_P>) _param_fw_btrans_p_p,
 		(ParamFloat<px4::params::FW_BTRANS_P_I>) _param_fw_btrans_p_i,
 		(ParamFloat<px4::params::FW_BTRANS_P_IMAX>) _param_fw_btrans_p_imax,

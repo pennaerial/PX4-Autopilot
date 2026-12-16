@@ -988,7 +988,12 @@ void Mavlink::init_udp()
 	PX4_DEBUG("Setting up UDP with port %hu", _network_port);
 
 	_myaddr.sin_family = AF_INET;
+#if defined(CONFIG_ARCH_BOARD_PX4_SITL)
+	// Keep explicitly local SITL links off external interfaces.
+	_myaddr.sin_addr.s_addr = htonl((_interface_name && strcmp(_interface_name, "lo") == 0) ? INADDR_LOOPBACK : INADDR_ANY);
+#else
 	_myaddr.sin_addr.s_addr = htonl(INADDR_ANY);
+#endif
 	_myaddr.sin_port = htons(_network_port);
 
 	if ((_socket_fd = socket(AF_INET, SOCK_DGRAM, 0)) < 0) {

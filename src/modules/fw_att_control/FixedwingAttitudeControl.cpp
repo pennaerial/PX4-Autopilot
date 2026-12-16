@@ -338,7 +338,7 @@ void FixedwingAttitudeControl::Run()
 					matrix::Vector3f bodyrate_autotune_ff;
 
 					if (_autotune_attitude_control_status_sub.copy(&pid_autotune)) {
-						if ((pid_autotune.state == autotune_attitude_control_status_s::STATE_ROLL
+						if (pid_autotune.excitation_mode == 0 && (pid_autotune.state == autotune_attitude_control_status_s::STATE_ROLL
 						     || pid_autotune.state == autotune_attitude_control_status_s::STATE_PITCH
 						     || pid_autotune.state == autotune_attitude_control_status_s::STATE_YAW
 						     || pid_autotune.state == autotune_attitude_control_status_s::STATE_ROLL_AMPLITUDE_DETECTION

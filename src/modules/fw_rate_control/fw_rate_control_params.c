@@ -471,6 +471,32 @@ PARAM_DEFINE_INT32(FW_ACRO_YAW_EN, 0);
 PARAM_DEFINE_FLOAT(FW_HOV_P_P, -1.0f);
 
 /**
+ * Tailsitter hover pitch rate integral gain for control surfaces
+ *
+ * Independent of FW_PR_I. Zero disables the hover integral. FW_PR_IMAX
+ * bounds the normalized contribution after airspeed scaling.
+ * No effect in transitions or forward flight.
+ *
+ * @min 0
+ * @decimal 4
+ * @group FW Rate Control
+ */
+PARAM_DEFINE_FLOAT(FW_HOV_P_I, 0.0f);
+
+/**
+ * Tailsitter hover yaw rate integral gain for control surfaces
+ *
+ * Independent of FW_RR_I. Zero disables the hover integral. FW_RR_IMAX
+ * bounds the normalized contribution after airspeed scaling.
+ * No effect in transitions or forward flight.
+ *
+ * @min 0
+ * @decimal 4
+ * @group FW Rate Control
+ */
+PARAM_DEFINE_FLOAT(FW_HOV_Y_I, 0.0f);
+
+/**
  * Tailsitter back-transition pitch rate proportional gain for control surfaces
  *
  * Set to -1 to use FW_PR_P. Uses the existing back-transition airspeed scaling.
