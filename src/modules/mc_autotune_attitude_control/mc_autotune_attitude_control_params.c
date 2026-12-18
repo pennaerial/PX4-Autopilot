@@ -42,10 +42,28 @@
 /**
  * Multicopter autotune module enable
  *
+ * The multicopter and VTOL startup scripts check this setting at boot.
+ * Reboot after enabling it before requesting a hover sweep.
+ *
  * @boolean
+ * @reboot_required true
  * @group Autotune
  */
 PARAM_DEFINE_INT32(MC_AT_EN, 0);
+
+/**
+ * Dedicated RC channel for the logging-only hover sweep
+ *
+ * Zero selects ground-station Start. A positive value reserves an otherwise
+ * unmapped, calibrated channel for Start in sweep mode (MC_AT_EXC=2).
+ * Flip from low to high in eligible hover. Start requires two fresh frames
+ * per endpoint. Low cancels immediately. Ground station Stop remains available.
+ *
+ * @min 0
+ * @max 18
+ * @group Autotune
+ */
+PARAM_DEFINE_INT32(MC_AT_RC_CH, 0);
 
 /**
  * Start the autotuning sequence
@@ -170,6 +188,22 @@ PARAM_DEFINE_FLOAT(MC_AT_SW_P_AMP, 0.0f);
  * @group Autotune
  */
 PARAM_DEFINE_FLOAT(MC_AT_SW_Y_AMP, 0.0f);
+
+/**
+ * Hover excitation waveform (Option C)
+ *
+ * Used only with MC_AT_EXC=2. Log chirp retains the configured frequency span.
+ * Fixed multisine requires MC_AT_SW_F0=0.3, MC_AT_SW_F1=8 and MC_AT_SW_TIME=30.
+ * Both retain the selected axes, per-axis peak overrides and existing stop checks.
+ * Changing this selector during a pass aborts collection. No gains are applied.
+ *
+ * @value 0 Logarithmic chirp
+ * @value 1 Fixed phase-optimized multisine
+ * @min 0
+ * @max 1
+ * @group Autotune
+ */
+PARAM_DEFINE_INT32(MC_AT_SW_TYPE, 0);
 
 /**
  * Hover sweep initial frequency

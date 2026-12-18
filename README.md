@@ -60,3 +60,18 @@ The PX4 Autopilot project including all of its trademarks is hosted under [Drone
 
 <a href="https://www.dronecode.org/" style="padding:20px" ><img src="https://dronecode.org/wp-content/uploads/sites/24/2020/08/dronecode_logo_default-1.png" alt="Dronecode Logo" width="110px"/></a>
 <div style="padding:10px">&nbsp;</div>
+
+## Penn AiR hover collection waveform
+
+With `MC_AT_EXC=2`, `MC_AT_SW_TYPE=0` retains the logarithmic chirp (default).
+`MC_AT_SW_TYPE=1` selects the fixed phase-optimized multisine and requires
+`MC_AT_SW_F0=0.3`, `MC_AT_SW_F1=8`, and `MC_AT_SW_TIME=30`. The fixed profile
+retains the common and per-axis peak settings, axis mask, one-second envelope,
+two-second pauses, RC/GCS start paths, pilot authority and existing stop checks.
+Changing the selector during a run aborts collection. Unsupported settings are
+rejected rather than ignored. This is data collection, not automatic gain tuning.
+
+Both producer and applied-reference telemetry carry the bound `waveform` selector.
+`timing_version=1` identifies timed steps/log chirps; `timing_version=2` with
+`waveform=1` identifies fixed multisine profile v1. The applied marker preserves
+the initial identity even when a configuration mismatch stops a run.

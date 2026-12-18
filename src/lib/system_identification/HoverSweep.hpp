@@ -37,6 +37,7 @@
 #include <matrix/matrix/math.hpp>
 #include <cmath>
 #include <lib/system_identification/signal_generator.hpp>
+#include <lib/system_identification/HoverMultisine.hpp>
 #include <uORB/topics/autotune_attitude_control_status.h>
 #include <uORB/topics/manual_control_setpoint.h>
 #include <uORB/topics/vehicle_status.h>
@@ -152,6 +153,7 @@ struct TimedProfile {
 	int32_t axes{};
 	uint8_t mode{};
 	float peak_override[3]{}; // Zero inherits the common peak on this axis.
+	int32_t waveform{}; // Raw MC_AT_SW_TYPE; validate before narrowing for logging.
 	StepSequence steps{};
 
 	bool sameSweepSettings(const TimedProfile &other) const
@@ -162,7 +164,7 @@ struct TimedProfile {
 			}
 		}
 
-		return fabsf(f0 - other.f0) <= 0.f && fabsf(f1 - other.f1) <= 0.f;
+		return waveform == other.waveform && fabsf(f0 - other.f0) <= 0.f && fabsf(f1 - other.f1) <= 0.f;
 	}
 
 	bool valid() const
@@ -176,7 +178,16 @@ struct TimedProfile {
 			return false;
 		}
 
+		if (waveform < 0 || waveform > 1 || (mode != 2 && waveform != 0)) {
+			return false;
+		}
+
 		if (mode == 2) {
+			// Fixed profile metadata must describe the waveform actually generated.
+			if (waveform == 1 && (fabsf(f0 - .3f) > 0.f || fabsf(f1 - 8.f) > 0.f || fabsf(duration - 30.f) > 0.f)) {
+				return false;
+			}
+
 			for (float peak : peak_override) {
 				if (!std::isfinite(peak) || peak < 0.f || peak > amplitude) {
 					return false;
@@ -204,7 +215,8 @@ struct TimedProfile {
 
 	uint32_t maxIntervalUs() const
 	{
-		return mode == 1 ? 20000 : static_cast<uint32_t>(math::min(20000.f, 125000.f / f1));
+		const float highest_frequency = waveform == 1 ? 8.f : f1;
+		return mode == 1 ? 20000 : static_cast<uint32_t>(math::min(20000.f, 125000.f / highest_frequency));
 	}
 
 	// Both profiles have two seconds at zero after each selected axis.
@@ -234,7 +246,12 @@ struct TimedProfile {
 				const float envelope = edge < fade ? .5f * (1.f - cosf(M_PI_F * edge / fade)) : 1.f;
 				out.state = states[axis];
 				const float peak = peak_override[axis] > 0.f ? peak_override[axis] : amplitude;
-				out.rate_sp[axis] = peak * envelope * signal_generator::getLogSineSweep(f0, f1, duration, t);
+				if (waveform == 1) {
+					out.rate_sp[axis] = peak * envelope * multisine::evaluate(t);
+
+				} else {
+					out.rate_sp[axis] = peak * envelope * signal_generator::getLogSineSweep(f0, f1, duration, t);
+				}
 				return;
 			}
 

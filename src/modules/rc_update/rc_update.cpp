@@ -467,6 +467,7 @@ void RCUpdate::Run()
 		_rc.signal_lost = _rc_signal_lost_hysteresis.get_state();
 		_rc.timestamp = input_rc.timestamp_last_signal;
 		_rc.frame_drop_count = input_rc.rc_lost_frame_count;
+		_rc.input_source = input_rc.input_source;
 
 		/* publish rc_channels topic even if signal is invalid, for debug */
 		_rc_channels_pub.publish(_rc);
@@ -489,8 +490,8 @@ void RCUpdate::Run()
 					}
 				}
 
-				// limit processing if there's no update
-				if (rc_updated || (hrt_elapsed_time(&_last_manual_control_input_publish) > 300_ms)) {
+				// Refresh unchanged sticks on fresh RC frames before the 250 ms hover sweep timeout.
+				if (rc_updated || (hrt_elapsed_time(&_last_manual_control_input_publish) >= 100_ms)) {
 					UpdateManualControlInput(input_rc.timestamp_last_signal);
 				}
 

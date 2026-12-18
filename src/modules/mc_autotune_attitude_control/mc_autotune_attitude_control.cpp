@@ -40,6 +40,7 @@
 #include "mc_autotune_attitude_control.hpp"
 #include <string.h>
 #include <lib/system_identification/HoverAllocation.hpp>
+#include <systemlib/mavlink_log.h>
 
 using namespace matrix;
 
@@ -64,6 +65,7 @@ bool McAutotuneAttitudeControl::init()
 	}
 
 	_signal_filter.setParameters(_publishing_dt_s, .2f); // runs in the slow publishing loop
+	configureSweepSwitch();
 
 	return true;
 }
@@ -78,6 +80,7 @@ void McAutotuneAttitudeControl::Run()
 	if (should_exit()) {
 		ScheduleClear();
 		_parameter_update_sub.unregisterCallback();
+		_sweep_rc_sub.unregisterCallback();
 		_vehicle_torque_setpoint_sub.unregisterCallback();
 		_surface_torque_sub.unregisterCallback();
 		exit_and_cleanup();
@@ -92,20 +95,32 @@ void McAutotuneAttitudeControl::Run()
 
 		// update parameters from storage
 		updateParams();
+		configureSweepSwitch();
 
-		if (_run_id && _state != state::complete && _state != state::fail && !hover_id::supportedLayout()) {
+		if (_run_id && _state != state::complete && _state != state::fail
+		    && (!hover_id::supportedLayout() || !hover_id::matches("MC_AT_EN", 1))) {
 			finishRecording(hrt_absolute_time(), hover_id::Status::STOP_CONFIG);
 			return;
 		}
 
 		if (!_run_id) {
 			if (_state == state::idle && _param_mc_at_start.get() && _param_mc_at_exc.get() != 0) {
+				// Do not let a direct parameter write bypass the physical OFF veto.
+				if (_param_mc_at_exc.get() == 2 && _param_sweep_channel.get() != 0) {
+					stopAutotune();
+					return;
+				}
+
 				beginRecording(hrt_absolute_time());
 
 			} else {
 				updateStateMachine(hrt_absolute_time());
 			}
 		}
+	}
+
+	if (!_run_id && _state == state::idle && _sweep_rc_sub.registered() && _sweep_rc_sub.updated()) {
+		handleSweepSwitch();
 	}
 
 	// Timed collection is separate from the native estimator and gain writer.
@@ -252,14 +267,20 @@ hover_id::TimedProfile McAutotuneAttitudeControl::recordingSettings() const
 	return {_record_mode == 1 ? _param_mc_at_sysid_amp.get() : _param_mc_at_sw_amp.get(),
 		_param_mc_at_sw_f0.get(), _param_mc_at_sw_f1.get(),
 		_param_mc_at_sw_time.get(), _param_mc_at_sw_axes.get(), _record_mode,
-		{_param_mc_at_sw_r_amp.get(), _param_mc_at_sw_p_amp.get(), _param_mc_at_sw_y_amp.get()}};
+		{_param_mc_at_sw_r_amp.get(), _param_mc_at_sw_p_amp.get(), _param_mc_at_sw_y_amp.get()},
+		_record_mode == 2 ? _param_mc_at_sw_type.get() : 0};
 }
 
 void McAutotuneAttitudeControl::tagRecording(hover_id::Status &status) const
 {
 	status.run_id = _run_id;
 	status.excitation_mode = _record_mode;
+	status.waveform = _profile.waveform >= 0 && _profile.waveform <= 1
+			  ? static_cast<uint8_t>(_profile.waveform) : uint8_t{255};
+	status.timing_version = _record_mode == 2 && _profile.waveform == 1 ? 2 : 1;
 	status.run_nav_state = _entry_nav;
+	status.rc_channel = _run_channel;
+	status.rc_high_timestamp = _run_channel ? _last_rc_high : 0;
 	status.max_interval_us = _profile.valid() ? _profile.maxIntervalUs() : 0;
 }
 
@@ -320,6 +341,62 @@ bool McAutotuneAttitudeControl::hoverGainsReady(bool first)
 	return true;
 }
 
+void McAutotuneAttitudeControl::configureSweepSwitch()
+{
+	_sweep_switch.reset();
+
+	if (_param_mc_at_exc.get() == 2 && _param_sweep_channel.get() > 0) {
+		if (!_sweep_rc_sub.registered() && !_sweep_rc_sub.registerCallback()) {
+			PX4_ERR("Hover switch callback unavailable");
+		}
+
+	} else if (_sweep_rc_sub.registered()) {
+		_sweep_rc_sub.unregisterCallback();
+	}
+}
+
+void McAutotuneAttitudeControl::handleSweepSwitch()
+{
+	rc_channels_s rc{};
+	vehicle_status_s vehicle{};
+	vehicle_land_detected_s land{};
+	manual_control_setpoint_s pilot{};
+	const int channel = _param_sweep_channel.get();
+
+	if (!_sweep_rc_sub.copy(&rc) || !_vehicle_status_sub.copy(&vehicle) || !_land_sub.copy(&land)
+	    || !_manual_control_setpoint_sub.copy(&pilot) || land.landed || _param_mc_at_apply.get() != 0
+	    || !hover_id::dedicatedChannel(rc, channel, _param_flight_mode_channel.get(), _param_failsafe_channel.get(),
+					  hrt_absolute_time())
+	    || !hover_id::fresh(land.timestamp, hrt_absolute_time(), 1500_ms)
+	    || !hover_id::inHover(vehicle, vehicle.nav_state, hrt_absolute_time())
+	    || !hover_id::pilotCentered(pilot, hrt_absolute_time())) {
+		_sweep_switch.reset();
+		return;
+	}
+
+	if (!_sweep_switch.observe(rc, channel, vehicle.nav_state)) {
+		return;
+	}
+
+	// Consume the edge before checking the run. Bind to this channel and
+	// receiver until termination. Never reassert the flag after a GCS Stop.
+	_run_channel = channel;
+	_run_source = rc.input_source;
+	_run_channels = rc.channel_count;
+	_last_rc_frame = rc.timestamp;
+	_last_rc_high = rc.timestamp;
+	_param_mc_at_start.set(true);
+
+	if (!_param_mc_at_start.commit()) {
+		_param_mc_at_start.set(false);
+		_run_channel = 0;
+		PX4_ERR("Cannot start RC hover sweep");
+		return;
+	}
+
+	beginRecording(hrt_absolute_time());
+}
+
 void McAutotuneAttitudeControl::beginRecording(hrt_abstime now)
 {
 	_run_id = now;
@@ -337,7 +414,7 @@ void McAutotuneAttitudeControl::beginRecording(hrt_abstime now)
 	// Also watch for missing callbacks. Never leave a stale request armed.
 	ScheduleOnInterval(20_ms);
 
-	if (!hover_id::supportedLayout() || !hoverGainsReady(true)) {
+	if (!hover_id::matches("MC_AT_EN", 1) || !hover_id::supportedLayout() || !hoverGainsReady(true)) {
 		PX4_ERR("Check hover gains, tailsitter allocation and elevon lock");
 		finishRecording(now, hover_id::Status::STOP_CONFIG);
 		return;
@@ -360,6 +437,29 @@ void McAutotuneAttitudeControl::finishRecording(hrt_abstime now, uint8_t reason)
 	status.state = static_cast<uint8_t>(_state);
 	status.reason = reason;
 	_autotune_attitude_control_status_pub.publish(status);
+
+	if (_record_mode == 2) {
+		using Status = hover_id::Status;
+
+		if (reason == Status::STOP_NONE) {
+			mavlink_log_info(&_hover_log_pub, "Hover sweep complete. Check log before tuning");
+
+		} else {
+			const char *cause = "check log";
+
+			switch (reason) {
+			case Status::STOP_CONFIG: cause = "check settings and gains"; break;
+			case Status::STOP_PILOT: cause = "pilot input or RC lost"; break;
+			case Status::STOP_FLIGHT_STATE: cause = "flight state"; break;
+			case Status::STOP_STALE: cause = "stale control data"; break;
+			case Status::STOP_LIMIT: cause = "rate limit"; break;
+			case Status::STOP_TIMEOUT: cause = "timeout"; break;
+			case Status::STOP_CANCEL: cause = "cancel requested"; break;
+			}
+
+			mavlink_log_info(&_hover_log_pub, "Hover sweep stopped - %s", cause);
+		}
+	}
 }
 
 void McAutotuneAttitudeControl::handleRecording(hrt_abstime now)
@@ -372,6 +472,8 @@ void McAutotuneAttitudeControl::handleRecording(hrt_abstime now)
 			_state = state::idle;
 			_run_id = 0;
 			_record_mode = 0;
+			_run_channel = 0;
+			_sweep_switch.reset();
 			stopAutotune();
 			Status idle{};
 			idle.timestamp = now;
@@ -387,6 +489,33 @@ void McAutotuneAttitudeControl::handleRecording(hrt_abstime now)
 
 	if (!_param_mc_at_start.get()) {
 		return abort_run(Status::STOP_CANCEL);
+	}
+
+	if (_record_mode == 2 && _run_channel != _param_sweep_channel.get()) {
+		return abort_run(Status::STOP_CONFIG);
+	}
+
+	if (_run_channel) {
+		rc_channels_s rc{};
+
+		if (!_sweep_rc_sub.copy(&rc) || rc.input_source != _run_source || rc.channel_count != _run_channels
+		    || !hover_id::dedicatedChannel(rc, _run_channel, _param_flight_mode_channel.get(), _param_failsafe_channel.get(),
+						  hrt_absolute_time())
+		    || rc.timestamp < _last_rc_frame || rc.timestamp - _last_rc_frame > 250_ms) {
+			return abort_run(Status::STOP_PILOT);
+		}
+
+		_last_rc_frame = rc.timestamp;
+
+		const float level = rc.channels[_run_channel - 1];
+
+		if (!hover_id::SweepSwitch::held(level, _last_rc_high, hrt_absolute_time())) {
+			return abort_run(Status::STOP_CANCEL);
+		}
+
+		if (level > .5f) {
+			_last_rc_high = rc.timestamp;
+		}
 	}
 
 	const auto settings = recordingSettings();
@@ -479,8 +608,14 @@ void McAutotuneAttitudeControl::handleRecording(hrt_abstime now)
 		finishRecording(now, Status::STOP_NONE);
 
 	} else {
+		const bool changed = status.state != static_cast<uint8_t>(_state);
 		_state = static_cast<state>(status.state);
 		_autotune_attitude_control_status_pub.publish(status);
+
+		if (changed && _record_mode == 2 && (_state == state::roll || _state == state::pitch || _state == state::yaw)) {
+			const char *axis = _state == state::roll ? "roll" : (_state == state::pitch ? "pitch" : "yaw");
+			mavlink_log_info(&_hover_log_pub, "Hover sweep - %s", axis);
+		}
 	}
 }
 

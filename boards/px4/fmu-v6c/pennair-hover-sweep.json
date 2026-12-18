@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "fileType": "MavlinkActions",
+  "actions": [
+    {
+      "label": "Start hover sweep",
+      "description": "Request one logging-only sweep in tailsitter hover. Verify the aircraft and settings first. Check Messages for the active axis.",
+      "mavCmd": 31014,
+      "compId": 1,
+      "param1": 1,
+      "param2": 202612
+    },
+    {
+      "label": "Stop hover sweep",
+      "description": "Cancel the sweep. This does not land the aircraft. Use pilot override if needed.",
+      "mavCmd": 31013,
+      "compId": 1,
+      "param1": 0,
+      "param2": 202612
+    }
+  ]
+}

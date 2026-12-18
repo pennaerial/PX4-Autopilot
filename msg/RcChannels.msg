@@ -40,3 +40,4 @@ int8[30] function						# Functions mapping
 uint8 rssi							# Receive signal strength index
 bool signal_lost						# Control signal lost, should be checked together with topic timeout
 uint32 frame_drop_count						# Number of dropped frames
+uint8 input_source                        # InputRc.RC_INPUT_SOURCE_* for this exact frame

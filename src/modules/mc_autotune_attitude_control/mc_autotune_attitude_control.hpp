@@ -48,7 +48,7 @@
 #include <px4_platform_common/module_params.h>
 #include <px4_platform_common/posix.h>
 #include <px4_platform_common/px4_work_queue/ScheduledWorkItem.hpp>
-#include <lib/system_identification/HoverSweep.hpp>
+#include <lib/system_identification/HoverSweepChecks.hpp>
 #include <uORB/topics/hover_excitation.h>
 #include <uORB/topics/vehicle_control_mode.h>
 #include <uORB/topics/vehicle_land_detected.h>
@@ -95,6 +95,8 @@ private:
 
 	void checkFilters();
 	void beginRecording(hrt_abstime now);
+	void configureSweepSwitch();
+	void handleSweepSwitch();
 	void handleRecording(hrt_abstime now);
 	void finishRecording(hrt_abstime now, uint8_t reason);
 	void tagRecording(autotune_attitude_control_status_s &status) const;
@@ -103,6 +105,13 @@ private:
 	uORB::Subscription _control_mode_sub{ORB_ID(vehicle_control_mode)};
 	uORB::Subscription _land_sub{ORB_ID(vehicle_land_detected)};
 	uORB::Subscription _applied_sub{ORB_ID(hover_excitation)};
+	uORB::SubscriptionCallbackWorkItem _sweep_rc_sub{this, ORB_ID(rc_channels)};
+	hover_id::SweepSwitch _sweep_switch{};
+	uint8_t _run_channel{0};
+	uint8_t _run_source{0};
+	uint8_t _run_channels{0};
+	hrt_abstime _last_rc_frame{0};
+	hrt_abstime _last_rc_high{0};
 	hover_id::TimedProfile _profile{};
 	hrt_abstime _run_id{0};
 	hrt_abstime _previous_source{0};
@@ -143,6 +152,7 @@ private:
 	uORB::Subscription _vehicle_angular_velocity_sub{ORB_ID(vehicle_angular_velocity)};
 	uORB::Subscription _vehicle_status_sub{ORB_ID(vehicle_status)};
 
+	orb_advert_t _hover_log_pub{nullptr};
 	uORB::PublicationData<autotune_attitude_control_status_s> _autotune_attitude_control_status_pub{ORB_ID(autotune_attitude_control_status)};
 
 	SystemIdentification _sys_id;
@@ -211,10 +221,14 @@ private:
 
 	DEFINE_PARAMETERS(
 		(ParamInt<px4::params::MC_AT_EXC>) _param_mc_at_exc,
+		(ParamInt<px4::params::MC_AT_RC_CH>) _param_sweep_channel,
+		(ParamInt<px4::params::RC_MAP_FLTMODE>) _param_flight_mode_channel,
+		(ParamInt<px4::params::RC_MAP_FAILSAFE>) _param_failsafe_channel,
 		(ParamFloat<px4::params::MC_AT_SW_AMP>) _param_mc_at_sw_amp,
 		(ParamFloat<px4::params::MC_AT_SW_R_AMP>) _param_mc_at_sw_r_amp,
 		(ParamFloat<px4::params::MC_AT_SW_P_AMP>) _param_mc_at_sw_p_amp,
 		(ParamFloat<px4::params::MC_AT_SW_Y_AMP>) _param_mc_at_sw_y_amp,
+		(ParamInt<px4::params::MC_AT_SW_TYPE>) _param_mc_at_sw_type,
 		(ParamFloat<px4::params::MC_AT_SW_F0>) _param_mc_at_sw_f0,
 		(ParamFloat<px4::params::MC_AT_SW_F1>) _param_mc_at_sw_f1,
 		(ParamFloat<px4::params::MC_AT_SW_TIME>) _param_mc_at_sw_time,

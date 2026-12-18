@@ -48,6 +48,8 @@ uint8 STATE_WAIT_FOR_DISARM = 16          # Waiting for disarm before finalizing
 uint64 run_id                 # [us] Start timestamp
 uint32 max_interval_us        # [us] Maximum interval for a fresh excitation request
 uint8 excitation_mode         # MC_AT_EXC
+uint8 waveform                # MC_AT_SW_TYPE snapshot: 0 logarithmic chirp, 1 fixed multisine
+uint8 timing_version          # 1 elapsed-time A/log chirp, 2 fixed multisine profile v1
 uint8 run_nav_state           # Navigation state at start
 uint8 reason                  # STOP_*
 uint8 STOP_NONE = 0
@@ -59,3 +61,6 @@ uint8 STOP_LIMIT = 5
 uint8 STOP_TIMEOUT = 6
 uint8 STOP_NATIVE = 7         # Reserved for legacy estimator-driven logs
 uint8 STOP_CANCEL = 8
+# Reasons 9 through 11 reserved for earlier bench logs (power, headroom, tracking).
+uint8 rc_channel              # 1-based dedicated sweep switch, 0 for a GCS request
+uint64 rc_high_timestamp      # [us] Last definite switch ON receiver frame, 0 for a GCS request

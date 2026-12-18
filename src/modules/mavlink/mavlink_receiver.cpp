@@ -61,6 +61,7 @@
 #include "mavlink_main.h"
 #include "mavlink_receiver.h"
 #include <lib/system_identification/HoverAllocation.hpp>
+#include <lib/system_identification/HoverSweep.hpp>
 
 #include <lib/drivers/device/Device.hpp> // For DeviceId union
 #include <containers/LockGuard.hpp>
@@ -618,6 +619,44 @@ void MavlinkReceiver::handle_message_command_both(mavlink_message_t *msg, const 
 		_cmd_pub.publish(vehicle_command);
 		send_ack = false;	//Acknowledgement handled by Commander
 
+	} else if ((cmd_mavlink.command == MAV_CMD_USER_5 || cmd_mavlink.command == MAV_CMD_USER_4)
+		   && fabsf(vehicle_command.param2 - 202612.f) < FLT_EPSILON) {
+		// Penn AiR Fly View buttons. Separate IDs keep Stop available while a Start ACK
+		// is pending. Never route either button to stock (including fixed-wing) AutoTune.
+		const hrt_abstime now = hrt_absolute_time();
+		const bool recent = _last_hover_autotune_command && (now - _last_hover_autotune_command < 3_s);
+		_last_hover_autotune_command = now;
+		const param_t start = param_find("MC_AT_START");
+		const bool stop = cmd_mavlink.command == MAV_CMD_USER_4;
+		const int32_t requested = stop ? 0 : 1;
+		result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED;
+
+		if (vehicle_command.target_system == mavlink_system.sysid && vehicle_command.target_component == mavlink_system.compid
+		    && start != PARAM_INVALID && fabsf(vehicle_command.param1 - requested) < FLT_EPSILON) {
+			autotune_attitude_control_status_s status{};
+			_autotune_attitude_control_status_sub.copy(&status);
+			vehicle_status_s vehicle{};
+
+			// QGC Daily sent 255 on the first COMMAND_LONG in log 366. Limit this
+			// exception to that GCS and the tagged, directly addressed sweep button.
+			const bool qgc_start = msg->msgid == MAVLINK_MSG_ID_COMMAND_LONG && msg->sysid == 255
+					       && msg->compid == MAV_COMP_ID_MISSIONPLANNER && vehicle_command.confirmation == UINT8_MAX;
+
+			// Stop only clears a request. It remains valid after a mode change or abort.
+			if (stop || (!recent && (vehicle_command.confirmation == 0 || qgc_start)
+				     && status.state == autotune_attitude_control_status_s::STATE_IDLE
+				     && hover_id::matches("MC_AT_START", 0) && hover_id::matches("MC_AT_EXC", 2)
+				     && hover_id::matches("MC_AT_RC_CH", 0)
+				     && hover_id::matches("MC_AT_EN", 1) && hover_id::matches("MC_AT_APPLY", 0)
+				     && hover_id::supportedLayout() && _vehicle_status_sub.copy(&vehicle)
+				     && hover_id::inHover(vehicle, vehicle.nav_state, hrt_absolute_time()))) {
+				// ACK the request only. The generator checks the pilot, gains and
+				// profile and reports actual start, completion or interruption.
+				result = param_set(start, &requested) == 0 ? vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED :
+					 vehicle_command_ack_s::VEHICLE_CMD_RESULT_FAILED;
+			}
+		}
+
 	} else if (cmd_mavlink.command == MAV_CMD_DO_AUTOTUNE_ENABLE) {
 
 		bool has_module = true;
@@ -657,7 +696,8 @@ void MavlinkReceiver::handle_message_command_both(mavlink_message_t *msg, const 
 				int32_t apply = -1;
 				int32_t enabled = 0;
 
-				if (recent || (method != 1 && method != 2) || !_vehicle_status_sub.copy(&current)
+				if (recent || (method != 1 && method != 2) || (method == 2 && !hover_id::matches("MC_AT_RC_CH", 0))
+				    || !_vehicle_status_sub.copy(&current)
 				    || !current.is_vtol_tailsitter || current.in_transition_mode
 				    || current.vehicle_type != vehicle_status_s::VEHICLE_TYPE_ROTARY_WING
 				    || param_get(param_find("MC_AT_APPLY"), &apply) != 0 || apply != 0

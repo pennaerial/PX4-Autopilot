@@ -44,7 +44,7 @@
  */
 
 #include "mc_att_control.hpp"
-#include <lib/system_identification/HoverSweep.hpp>
+#include <lib/system_identification/HoverSweepChecks.hpp>
 
 #include <drivers/drv_hrt.h>
 #include <mathlib/math/Limits.hpp>
@@ -141,6 +141,8 @@ void MulticopterAttitudeControl::applyExcitation(const hover_id::Status &request
 	if (_applied.run_id != request.run_id) {
 		_applied = {};
 		_applied.run_id = request.run_id;
+		_applied.waveform = request.waveform;
+		_applied.timing_version = request.timing_version;
 		_stop_reason = 0;
 	}
 
@@ -152,8 +154,31 @@ void MulticopterAttitudeControl::applyExcitation(const hover_id::Status &request
 	_applied.rate_limit_mask = 0;
 	rates.copyTo(_applied.base_rate_sp);
 
+	// Drop the extra rate at the point of use, even if the generator hasn't
+	// processed the switch release yet. Do not touch the base controller.
+	if (!terminal && !_stop_reason && request.rc_channel) {
+		rc_channels_s rc{};
+
+		if (!_sweep_rc_sub.copy(&rc)
+		    || !hover_id::dedicatedChannel(rc, request.rc_channel, 0, 0, hrt_absolute_time())) {
+			_stop_reason = Status::STOP_PILOT;
+
+		} else if (!hover_id::SweepSwitch::held(rc.channels[request.rc_channel - 1], request.rc_high_timestamp,
+						       hrt_absolute_time())) {
+			_stop_reason = Status::STOP_CANCEL;
+		}
+	}
+
 	if (!terminal && !_stop_reason) {
-		if (!valid_sample || !_hover_status_time || now - _hover_status_time > 1500_ms
+		const uint8_t expected_version = request.excitation_mode == 2 && request.waveform == 1 ? 2 : 1;
+
+		if (request.waveform > 1 || request.waveform != _applied.waveform
+		    || request.timing_version != _applied.timing_version || request.timing_version != expected_version
+		    || (request.excitation_mode != 2 && request.waveform != 0)
+		    || (request.excitation_mode == 2 && _param_mc_at_sw_type.get() != request.waveform)) {
+			_stop_reason = Status::STOP_CONFIG;
+
+		} else if (!valid_sample || !_hover_status_time || now - _hover_status_time > 1500_ms
 		    || _hover_nav != request.run_nav_state
 		    || _landed || !_vehicle_control_mode.flag_armed || !_vehicle_control_mode.flag_control_rates_enabled) {
 			_stop_reason = Status::STOP_FLIGHT_STATE;
@@ -183,7 +208,7 @@ void MulticopterAttitudeControl::applyExcitation(const hover_id::Status &request
 	_applied.state = _stop_reason ? Status::STATE_FAIL : request.state;
 	_applied.reason = _stop_reason ? _stop_reason : request.reason;
 	_applied.mode = request.excitation_mode;
-	_applied.timing_version = 1;
+	// waveform and timing_version remain bound to the first request of this run.
 	++_applied.sequence;
 	requested.copyTo(_applied.requested_rate_sp);
 	delta.copyTo(_applied.rate_sp);

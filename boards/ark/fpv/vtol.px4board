@@ -1,0 +1,7 @@
+# Penn AiR VTOL variant. The base already enables the MC, FW and VTOL stacks.
+# Match the Advanced Class DDS exclusion and free space for the custom modules.
+CONFIG_MODULES_UXRCE_DDS_CLIENT=n
+CONFIG_SYSTEMCMDS_SD_BENCH=n
+CONFIG_SYSTEMCMDS_TOPIC_LISTENER=n
+CONFIG_SYSTEMCMDS_BSONDUMP=n
+CONFIG_SYSTEMCMDS_I2CDETECT=n
