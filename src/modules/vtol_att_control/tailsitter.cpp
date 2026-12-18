@@ -42,6 +42,7 @@
 #include "tailsitter.h"
 #include "vtol_att_control_main.h"
 #include <lib/geo/geo.h>
+#include <px4_platform_common/events.h>
 
 using namespace matrix;
 
@@ -50,6 +51,7 @@ const Quatf Tailsitter::_q_fw_to_mc{Eulerf{0.f, M_PI_2_F, 0.f}};
 Tailsitter::Tailsitter(VtolAttitudeControl *attc) :
 	VtolType(attc)
 {
+	_trim_pub.advertise();
 }
 
 void
@@ -129,6 +131,13 @@ void Tailsitter::update_vtol_state()
 			_vtol_mode = vtol_mode::TRANSITION_BACK;
 			_back_trans_vertical_since = 0;
 			captureBackTransitionLeg();
+			beginTrimTransition();
+
+			if (_param_trim_enabled.get() && !_trim_state.active) {
+				events::send(events::ID("vtol_att_ctrl_back_rejected"), events::Log::Warning,
+					     "Measured-angle back transition unavailable, using timed transition");
+			}
+
 			break;
 
 		case vtol_mode::TRANSITION_FRONT_P1:
@@ -138,12 +147,27 @@ void Tailsitter::update_vtol_state()
 
 		case vtol_mode::TRANSITION_BACK: {
 				const float pitch = Eulerf(Quatf(_v_att->q)).theta();
-				const bool pitch_reached = pitch >= PITCH_THRESHOLD_AUTO_TRANSITION_TO_MC;
+				const bool fault = _trim_state.active && (_trim_invalid || _attitude_reset != _v_att->quat_reset_counter
+							|| hrt_elapsed_time(&_trim_state.timestamp) > 100_ms);
+
+				if (fault) {
+					_attc->quadchute(QuadchuteReason::BackTransitionInvalid);
+					_vtol_mode = vtol_mode::MC_MODE;
+					break;
+				}
+
+				const bool pitch_reached = _trim_state.active
+							   ? (_trim_state.captured && back_transition::fresh(hrt_absolute_time(), _trim_state.timestamp_sample, 100_ms))
+							   : pitch >= PITCH_THRESHOLD_AUTO_TRANSITION_TO_MC;
 
 				// optionally also require the vehicle to have slowed down before handing over to hover
 				bool slow_enough = true;
 
-				if (_param_vt_b_hov_spd.get() > FLT_EPSILON && _local_pos->v_xy_valid) {
+				if (_trim_state.active && _param_vt_b_hov_spd.get() > FLT_EPSILON
+				    && (!_local_pos->v_xy_valid || !back_transition::fresh(hrt_absolute_time(), _local_pos->timestamp_sample, 300_ms))) {
+					slow_enough = false;
+
+				} else if (_param_vt_b_hov_spd.get() > FLT_EPSILON && _local_pos->v_xy_valid) {
 					slow_enough = Vector2f(_local_pos->vx, _local_pos->vy).norm() <= _param_vt_b_hov_spd.get();
 				}
 
@@ -163,12 +187,23 @@ void Tailsitter::update_vtol_state()
 					_back_trans_vertical_since = 0;
 				}
 
-				const float timeout = (_param_vt_b_trans_tout.get() > FLT_EPSILON)
+				const float legacy_timeout = (_param_vt_b_trans_tout.get() > FLT_EPSILON)
 						      ? math::max(_param_vt_b_trans_tout.get(), _param_vt_b_trans_dur.get())
 						      : _param_vt_b_trans_dur.get();
 
 				// check if we have reached pitch angle (and speed) to switch to MC mode
-				if ((pitch_reached && (slow_enough || waited_long_enough)) || _time_since_trans_start > timeout) {
+				const bool expired = _trim_state.active
+						     ? hrt_elapsed_time(&_transition_start_timestamp) > _trim_config.timeout * 1_s
+						     : _time_since_trans_start > legacy_timeout;
+
+				const bool settled = !_trim_state.active || (_back_trans_vertical_since
+						     && hrt_elapsed_time(&_back_trans_vertical_since) >= 200_ms);
+
+				if (expired && _trim_state.active) {
+					_attc->quadchute(QuadchuteReason::TransitionTimeout);
+				}
+
+				if ((pitch_reached && settled && (slow_enough || waited_long_enough)) || expired) {
 					_vtol_mode = vtol_mode::MC_MODE;
 				}
 
@@ -206,6 +241,12 @@ void Tailsitter::update_vtol_state()
 		}
 	}
 
+	if (_trim_state.active && _vtol_mode != vtol_mode::TRANSITION_BACK) {
+		_trim_state = {};
+		_trim_state.timestamp = hrt_absolute_time();
+		_trim_pub.publish(_trim_state);
+	}
+
 	// map tailsitter specific control phases to simple control modes
 	switch (_vtol_mode) {
 	case vtol_mode::MC_MODE:
@@ -226,6 +267,107 @@ void Tailsitter::update_vtol_state()
 		_common_vtol_mode = mode::TRANSITION_TO_MC;
 		break;
 	}
+}
+
+void Tailsitter::beginTrimTransition()
+{
+	_trim_config = {_param_pitch_budget.get(), math::radians(_param_fade.get()), math::radians(_param_lead.get()),
+			math::radians(_param_lean.get()), _param_vt_b_trans_tout.get()};
+	_guidance = {};
+	_trim_invalid = false;
+	_last_gyro = 0;
+	_trim_state = {};
+
+	if (!_param_trim_enabled.get() || _param_vt_b_path_en.get() || !_trim_config.valid() || !_v_control_mode->flag_armed || _land_detected->landed) {
+		return;
+	}
+
+	const Quatf attitude(_v_att->q);
+	const Vector3f nose = -attitude.dcm_z();
+
+	if (!attitude.isAllFinite() || fabsf(attitude.norm() - 1.f) > 0.01f
+	    || !back_transition::fresh(hrt_absolute_time(), _v_att->timestamp_sample, 100_ms)
+	    || hypotf(nose(0), nose(1)) < 0.5f) {
+		return;
+	}
+
+	_entry_yaw = atan2f(nose(1), nose(0));
+	_attitude_reset = _v_att->quat_reset_counter;
+	_trim_state.active = true;
+	_trim_state.timestamp = hrt_absolute_time();
+	_trim_pub.publish(_trim_state);
+}
+
+void Tailsitter::updateTrimTransition(hrt_abstime now)
+{
+	vehicle_angular_velocity_s gyro{};
+	const Quatf attitude(_v_att->q);
+	const bool valid = _gyro_sub.copy(&gyro) && back_transition::fresh(now, gyro.timestamp_sample, 40_ms)
+			   && PX4_ISFINITE(gyro.xyz[1]) && back_transition::fresh(now, _v_att->timestamp_sample, 100_ms)
+			   && attitude.isAllFinite() && fabsf(attitude.norm() - 1.f) <= 0.01f
+			   && _v_att->quat_reset_counter == _attitude_reset
+			   && _v_control_mode->flag_armed && !_land_detected->landed
+			   && _v_control_mode->flag_control_attitude_enabled && _v_control_mode->flag_control_rates_enabled;
+
+	if (valid && _trim_state.timestamp_sample && (_v_att->timestamp_sample == _trim_state.timestamp_sample
+			|| gyro.timestamp_sample == _last_gyro)) {
+		// Repeated callbacks are not new sensor data. Never advance on old samples.
+		return;
+	}
+
+	_trim_state.timestamp = now;
+	_trim_state.captured = false;
+	_trim_state.budget = 0.f;
+
+	if (valid && (!_trim_state.timestamp_sample || (_v_att->timestamp_sample > _trim_state.timestamp_sample
+			&& _v_att->timestamp_sample - _trim_state.timestamp_sample <= 100_ms
+			&& gyro.timestamp_sample > _last_gyro && gyro.timestamp_sample - _last_gyro <= 100_ms))) {
+		// Project the thrust axis into the entry plane. Unlike unsigned tilt this
+		// changes sign at upright, also for entries pitched below the horizon.
+		const Vector3f down = attitude.dcm_z();
+		const Vector2f forward(cosf(_entry_yaw), sinf(_entry_yaw));
+		const float along = -forward.dot(Vector2f(down(0), down(1)));
+		const float remaining = atan2f(along, down(2));
+		const float projection_sq = along * along + down(2) * down(2);
+		const Dcmf rotation(attitude);
+		const Vector3f omega(gyro.xyz);
+		const Vector3f derivative = rotation * Vector3f(omega(1), -omega(0), 0.f);
+		const float along_dot = -forward.dot(Vector2f(derivative(0), derivative(1)));
+
+		if (!omega.isAllFinite() || projection_sq < 0.75f || fabsf(remaining) > math::radians(130.f)) {
+			_trim_invalid = true;
+			_trim_state.timestamp_sample = 0;
+			_trim_pub.publish(_trim_state);
+			return;
+		}
+
+		// Negative derivative of atan2(along, down.z). This includes bank coupling.
+		const float closing_rate = (along * derivative(2) - down(2) * along_dot) / projection_sq;
+		const float interval = _trim_state.timestamp_sample ?
+				       static_cast<float>(_v_att->timestamp_sample - _trim_state.timestamp_sample) * 1.e-6f : 0.f;
+		_last_gyro = gyro.timestamp_sample;
+		const Vector2f velocity(_local_pos->vx, _local_pos->vy);
+		const float speed = _local_pos->v_xy_valid && velocity.isAllFinite()
+				    && back_transition::fresh(now, _local_pos->timestamp_sample, 300_ms)
+				    ? forward.dot(velocity) : 0.f;
+
+		const auto demand = _guidance.update(_trim_config, remaining, closing_rate, speed, interval);
+		_q_trans_sp = Eulerf(0.f, demand.pitch, _entry_yaw);
+		_trim_state.timestamp_sample = _v_att->timestamp_sample;
+		_trim_state.remaining = remaining;
+		_trim_state.pitch_rate = closing_rate;
+		_trim_state.pitch_target = demand.pitch;
+		_trim_state.brake_lean = demand.lean;
+		_trim_state.budget = demand.budget;
+		_trim_state.captured = demand.captured && omega.norm() <= math::radians(10.f) && down(2) >= cosf(math::radians(16.f));
+
+	} else {
+		// Report a failed transition on the next state-machine tick.
+		_trim_invalid = true;
+		_trim_state.timestamp_sample = 0;
+	}
+
+	_trim_pub.publish(_trim_state);
 }
 
 void Tailsitter::update_transition_state()
@@ -299,6 +441,9 @@ void Tailsitter::update_transition_state()
 						       _time_since_trans_start * trans_pitch_rate)) * _q_trans_start;
 		}
 
+	} else if (_vtol_mode == vtol_mode::TRANSITION_BACK && _trim_state.active) {
+		updateTrimTransition(now);
+
 	} else if (_vtol_mode == vtol_mode::TRANSITION_BACK) {
 
 		// calculate pitching rate - and constrain to at least 0.1s transition time
@@ -336,7 +481,7 @@ void Tailsitter::update_transition_state()
 
 	_v_att_sp->timestamp = hrt_absolute_time();
 
-	if (_vtol_mode == vtol_mode::TRANSITION_BACK && _leg_ref_timestamp != 0) {
+	if (_vtol_mode == vtol_mode::TRANSITION_BACK && !_trim_state.active && _leg_ref_timestamp != 0) {
 		backTransitionAttitude().copyTo(_v_att_sp->q_d);
 
 	} else {

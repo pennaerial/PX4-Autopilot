@@ -54,6 +54,10 @@
 #include <uORB/SubscriptionMultiArray.hpp>
 #include <uORB/SubscriptionCallback.hpp>
 #include "HoverSurfaceIntegral.hpp"
+#include <lib/rate_control/BackTransition.hpp>
+#include <uORB/topics/tailsitter_trim.h>
+#include <uORB/topics/tailsitter_trim_applied.h>
+#include <uORB/Publication.hpp>
 #include <uORB/topics/actuator_controls_status.h>
 #include <uORB/topics/airspeed_validated.h>
 #include <uORB/topics/battery_status.h>
@@ -111,6 +115,8 @@ private:
 	uORB::Subscription _vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
 	uORB::Subscription _vehicle_status_sub{ORB_ID(vehicle_status)};
 	uORB::Subscription _vehicle_rates_sub{ORB_ID(vehicle_angular_velocity)};
+	uORB::Publication<tailsitter_trim_applied_s> _trim_applied_pub{ORB_ID(tailsitter_trim_applied)};
+	uORB::Subscription _trim_sub{ORB_ID(tailsitter_trim)};
 	uORB::Subscription _vehicle_attitude_sub{ORB_ID(vehicle_attitude)};
 
 	float _tailsitter_trim_scale{1.f}; ///< fixed-wing trim fade for tailsitters: 0 nose vertical (hover), 1 nose horizontal

@@ -191,6 +191,11 @@ VtolAttitudeControl::quadchute(QuadchuteReason reason)
 		mavlink_log_critical(&_mavlink_log_pub, "Quad-chute triggered\t");
 
 		switch (reason) {
+		case QuadchuteReason::BackTransitionInvalid:
+			events::send(events::ID("vtol_att_ctrl_back_invalid"), events::Log::Critical,
+				     "Quad-chute triggered due to invalid back transition data");
+			break;
+
 		case QuadchuteReason::TransitionTimeout:
 			events::send(events::ID("vtol_att_ctrl_quadchute_tout"), events::Log::Critical,
 				     "Quad-chute triggered due to transition timeout");

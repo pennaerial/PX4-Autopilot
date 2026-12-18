@@ -43,6 +43,11 @@
 #define TAILSITTER_H
 
 #include "vtol_type.h"
+#include <lib/rate_control/BackTransition.hpp>
+#include <uORB/Publication.hpp>
+#include <uORB/Subscription.hpp>
+#include <uORB/topics/tailsitter_trim.h>
+#include <uORB/topics/vehicle_angular_velocity.h>
 
 #include <parameters/param.h>
 #include <drivers/drv_hrt.h>
@@ -96,6 +101,18 @@ private:
 
 	void parameters_update() override;
 	void captureBackTransitionLeg();
+	void beginTrimTransition();
+	void updateTrimTransition(hrt_abstime now);
+
+	uORB::Subscription _gyro_sub{ORB_ID(vehicle_angular_velocity)};
+	uORB::Publication<tailsitter_trim_s> _trim_pub{ORB_ID(tailsitter_trim)};
+	back_transition::Config _trim_config{};
+	back_transition::Guidance _guidance{};
+	tailsitter_trim_s _trim_state{};
+	float _entry_yaw{0.f};
+	uint8_t _attitude_reset{0};
+	hrt_abstime _last_gyro{0};
+	bool _trim_invalid{false};
 	matrix::Quatf backTransitionAttitude();
 
 	matrix::Vector2f _leg_start{};
@@ -121,7 +138,12 @@ private:
 					(ParamFloat<px4::params::VT_B_PITCH_LEAD>) _param_vt_b_pitch_lead,
 					(ParamFloat<px4::params::VT_B_HOV_SPD>) _param_vt_b_hov_spd,
 					(ParamFloat<px4::params::VT_B_TRANS_TOUT>) _param_vt_b_trans_tout,
-					(ParamFloat<px4::params::VT_B_SPD_WAIT>) _param_vt_b_spd_wait
+					(ParamFloat<px4::params::VT_B_SPD_WAIT>) _param_vt_b_spd_wait,
+					(ParamBool<px4::params::VT_B_TR_EN>) _param_trim_enabled,
+					(ParamFloat<px4::params::VT_B_TRIM>) _param_pitch_budget,
+					(ParamFloat<px4::params::VT_B_FADE>) _param_fade,
+					(ParamFloat<px4::params::VT_B_TR_LEAD>) _param_lead,
+					(ParamFloat<px4::params::VT_B_LEAN>) _param_lean
 				       )
 
 

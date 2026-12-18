@@ -58,6 +58,7 @@ FixedwingRateControl::FixedwingRateControl(bool vtol) :
 
 	if (vtol) {
 		_hover_gains_pub.advertise();
+		_trim_applied_pub.advertise();
 	}
 }
 
@@ -540,7 +541,36 @@ void FixedwingRateControl::Run()
 				}
 
 				if (back_transition && !_landed) {
-					if (_rates_sp.reset_integral || !control_u.isAllFinite()) {
+					tailsitter_trim_s guidance{};
+
+					if (_trim_sub.copy(&guidance) && guidance.active) {
+						// The scheduled budget replaces, rather than accumulates with, the delayed integral.
+						_back_pitch_integral = {};
+						const hrt_abstime now = hrt_absolute_time();
+						tailsitter_trim_applied_s applied{};
+						applied.timestamp = now;
+						applied.timestamp_sample = guidance.timestamp;
+						applied.pitch_before = control_u(1) + trim(1);
+
+						if (!_rates_sp.reset_integral && _vcontrol_mode.flag_armed && !_vehicle_status.failsafe
+						    && _vcontrol_mode.flag_control_attitude_enabled
+						    && back_transition::fresh(now, guidance.timestamp, 100_ms)
+						    && back_transition::fresh(now, guidance.timestamp_sample, 100_ms)
+						    && back_transition::fresh(now, _rates_sp.timestamp, 100_ms)
+						    && back_transition::fresh(now, _surface_status_time, 100_ms)
+						    && back_transition::fresh(now, angular_velocity.timestamp_sample, 40_ms)
+						    && previous_sample && angular_velocity.timestamp_sample > previous_sample
+						    && angular_velocity.timestamp_sample - previous_sample <= 40_ms
+						    && control_u.isAllFinite() && trim.isAllFinite()) {
+							const float pitch_ff = _param_fw_pr_ff.get() * _airspeed_scaling * body_rates_setpoint(1);
+							applied.extra = back_transition::supplement(guidance.budget, pitch_ff, applied.pitch_before,
+										body_rates_setpoint(1), rates(1), _surface_pitch_unallocated);
+							control_u(1) += applied.extra;
+						}
+
+						_trim_applied_pub.publish(applied);
+
+					} else if (_rates_sp.reset_integral || !control_u.isAllFinite()) {
 						_back_pitch_integral = {};
 
 					} else {

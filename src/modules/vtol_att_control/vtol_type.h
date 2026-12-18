@@ -86,6 +86,7 @@ enum class VtFwDifthrEnBits : int32_t {
 enum class QuadchuteReason {
 	None = 0,
 	TransitionTimeout,
+	BackTransitionInvalid,
 	ExternalCommand,
 	MinimumAltBreached,
 	UncommandedDescent,

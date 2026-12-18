@@ -576,3 +576,65 @@ PARAM_DEFINE_FLOAT(VT_B_PATH_D, 0.80f);
  * @group VTOL Attitude Control
  */
 PARAM_DEFINE_FLOAT(VT_B_PATH_ANG, 8.0f);
+
+/**
+ * Experimental measured-angle tailsitter back transition
+ *
+ * Replaces the timed ramp and delayed pitch integral for a new transition.
+ * Requires a positive VT_B_TRANS_TOUT. Settings are sampled at entry.
+ * Leave disabled outside simulation and controlled development.
+ *
+ * @boolean
+ * @group VTOL Attitude Control
+ */
+PARAM_DEFINE_INT32(VT_B_TR_EN, 0);
+
+/**
+ * Back-transition pitch feedforward budget
+ *
+ * Normalized demand including existing rate feedforward, not servo travel.
+ * Zero disables extra effort. No physical value has been established.
+ *
+ * @min 0
+ * @max 0.30
+ * @decimal 3
+ * @group VTOL Attitude Control
+ */
+PARAM_DEFINE_FLOAT(VT_B_TRIM, 0.0f);
+
+/**
+ * Remaining angle at start of pitch trim fade
+ *
+ * Positive pitch rate anticipates the fade. Trim is zero by capture.
+ *
+ * @min 15
+ * @max 85
+ * @unit deg
+ * @group VTOL Attitude Control
+ */
+PARAM_DEFINE_FLOAT(VT_B_FADE, 45.0f);
+
+/**
+ * Pitch-up lead limit in measured-angle mode
+ *
+ * High closing rates permit up to 24 degrees of braking lag.
+ *
+ * @min 1
+ * @max 12
+ * @unit deg
+ * @group VTOL Attitude Control
+ */
+PARAM_DEFINE_FLOAT(VT_B_TR_LEAD, 6.0f);
+
+/**
+ * Maximum deliberate lean past vertical in measured-angle mode
+ *
+ * Scheduled on positive ground velocity along the entry direction.
+ * Only applies during back transition, not after multicopter handoff.
+ *
+ * @min 0
+ * @max 12
+ * @unit deg
+ * @group VTOL Attitude Control
+ */
+PARAM_DEFINE_FLOAT(VT_B_LEAN, 0.0f);
