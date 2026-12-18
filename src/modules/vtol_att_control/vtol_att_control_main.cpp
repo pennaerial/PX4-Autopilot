@@ -183,6 +183,24 @@ void VtolAttitudeControl::vehicle_cmd_poll()
 	}
 }
 
+bool VtolAttitudeControl::fresh_sensor_airspeed()
+{
+	// The selector can republish old sensor data. Both ages must be
+	// shorter than the handoff dwell, even with a fast selector loop.
+	airspeed_s raw{};
+
+	if (!_param_fw_use_airspd.get() || !PX4_ISFINITE(_calibrated_airspeed)
+	    || _front_sensor < 0 || _front_sensor >= 3 || !_front_air[_front_sensor].copy(&raw)) {
+		return false;
+	}
+
+	const hrt_abstime now = hrt_absolute_time();
+	return PX4_ISFINITE(raw.indicated_airspeed_m_s) && raw.timestamp_sample > 0
+	       && raw.timestamp_sample <= now && now - raw.timestamp_sample <= 150_ms
+	       && _time_last_airspeed_update > 0 && _time_last_airspeed_update <= now
+	       && now - _time_last_airspeed_update <= 150_ms;
+}
+
 void
 VtolAttitudeControl::quadchute(QuadchuteReason reason)
 {
@@ -191,6 +209,11 @@ VtolAttitudeControl::quadchute(QuadchuteReason reason)
 		mavlink_log_critical(&_mavlink_log_pub, "Quad-chute triggered\t");
 
 		switch (reason) {
+		case QuadchuteReason::FrontTransitionInvalid:
+			events::send(events::ID("vtol_att_ctrl_front_invalid"), events::Log::Critical,
+				     "Front transition blocked or aborted: check sensor airspeed, heading and attitude");
+			break;
+
 		case QuadchuteReason::BackTransitionInvalid:
 			events::send(events::ID("vtol_att_ctrl_back_invalid"), events::Log::Critical,
 				     "Quad-chute triggered due to invalid back transition data");
@@ -377,6 +400,7 @@ VtolAttitudeControl::Run()
 								  || airspeed_validated.airspeed_source == airspeed_validated_s::SOURCE_SENSOR_2
 								  || airspeed_validated.airspeed_source == airspeed_validated_s::SOURCE_SENSOR_3;
 				const bool use_airspeed = _param_fw_use_airspd.get() && airspeed_from_sensor;
+				_front_sensor = use_airspeed ? airspeed_validated.airspeed_source - airspeed_validated_s::SOURCE_SENSOR_1 : -1;
 
 				_calibrated_airspeed = use_airspeed ? airspeed_validated.calibrated_airspeed_m_s : NAN;
 				_time_last_airspeed_update = airspeed_validated.timestamp;

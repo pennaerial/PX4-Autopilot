@@ -63,6 +63,8 @@
 #include <uORB/Publication.hpp>
 #include <uORB/PublicationMulti.hpp>
 #include <uORB/Subscription.hpp>
+#include <uORB/SubscriptionMultiArray.hpp>
+#include <uORB/topics/airspeed.h>
 #include <uORB/SubscriptionCallback.hpp>
 #include <uORB/topics/action_request.h>
 #include <uORB/topics/airspeed_validated.h>
@@ -147,6 +149,11 @@ public:
 
 	float get_home_position_z() { return _home_position_z; }
 	float get_calibrated_airspeed() { return _calibrated_airspeed; }
+	bool automatic_departure() const
+	{
+		return in_auto_mission() || _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_VTOL_TAKEOFF;
+	}
+	bool fresh_sensor_airspeed();
 
 private:
 	void Run() override;
@@ -210,6 +217,8 @@ private:
 	vtol_vehicle_status_s 			_prev_published_vtol_vehicle_status{};
 	float _home_position_z{NAN};
 	float _calibrated_airspeed{NAN};
+	uORB::SubscriptionMultiArray<airspeed_s, 3> _front_air{ORB_ID::airspeed};
+	int8_t _front_sensor{-1};
 	hrt_abstime _time_last_airspeed_update{0};
 
 	float _air_density{atmosphere::kAirDensitySeaLevelStandardAtmos};	// [kg/m^3]

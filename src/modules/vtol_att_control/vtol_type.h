@@ -93,6 +93,7 @@ enum class QuadchuteReason {
 	TransitionAltitudeLoss,
 	MaximumPitchExceeded,
 	MaximumRollExceeded,
+	FrontTransitionInvalid,
 };
 
 class VtolAttitudeControl;

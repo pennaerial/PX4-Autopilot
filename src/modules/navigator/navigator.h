@@ -271,6 +271,7 @@ public:
 	int get_landing_abort_min_alt() const { return _param_mis_lnd_abrt_alt.get(); }
 	float get_param_mis_takeoff_alt() const { return _param_mis_takeoff_alt.get(); }
 	float get_yaw_timeout() const { return _param_mis_yaw_tmt.get(); }
+	bool wind_transition() const { return _vstatus.is_vtol_tailsitter && _param_vt_f_wind_en.get(); }
 	float transition_heading_rate_limit() const { return math::radians(_param_vt_f_yawr_max.get()); }
 	float transition_heading_dwell() const { return _param_vt_f_yaw_dwell.get(); }
 	float get_yaw_threshold() const { return math::radians(_param_mis_yaw_err.get()); }
@@ -442,6 +443,7 @@ private:
 
 		// non-navigator parameters: Mission (MIS_*)
 		(ParamFloat<px4::params::MIS_TAKEOFF_ALT>)    _param_mis_takeoff_alt,
+		(ParamBool<px4::params::VT_F_WIND_EN>) _param_vt_f_wind_en,
 		(ParamFloat<px4::params::VT_F_YAWR_MAX>) _param_vt_f_yawr_max,
 		(ParamFloat<px4::params::VT_F_YAW_DWELL>) _param_vt_f_yaw_dwell,
 		(ParamFloat<px4::params::MIS_YAW_TMT>)        _param_mis_yaw_tmt,

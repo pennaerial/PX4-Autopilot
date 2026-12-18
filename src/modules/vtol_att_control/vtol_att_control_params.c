@@ -590,6 +590,18 @@ PARAM_DEFINE_FLOAT(VT_B_PATH_ANG, 8.0f);
 PARAM_DEFINE_INT32(VT_B_TR_EN, 0);
 
 /**
+ * Experimental measured-attitude tailsitter front transition
+ *
+ * Simulation only. Hold departure heading and fade initial lateral tilt.
+ * Requires valid sensor airspeed throughout. Missing data rejects entry
+ * or triggers a quad-chute. Direct requests use measured hover heading.
+ *
+ * @boolean
+ * @group VTOL Attitude Control
+ */
+PARAM_DEFINE_INT32(VT_F_WIND_EN, 0);
+
+/**
  * Back-transition pitch feedforward budget
  *
  * Normalized demand including existing rate feedforward, not servo travel.

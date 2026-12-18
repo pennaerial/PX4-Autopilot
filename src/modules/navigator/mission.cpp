@@ -232,7 +232,9 @@ void Mission::setActiveMissionItems()
 		const bool brake_for_hold = _vehicle_status_sub.get().vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING
 					    && (get_time_inside(_mission_item) > FLT_EPSILON || item_has_timeout(_mission_item));
 
-		if (_mission_item.autocontinue && !brake_for_hold) {
+		const bool hold_for_heading = _align_for_front_transition && _navigator->wind_transition();
+
+		if (_mission_item.autocontinue && !brake_for_hold && !hold_for_heading) {
 			/* try to process next mission item */
 			if (num_found_items >= 1u) {
 				/* got next mission item, update setpoint triplet */
@@ -369,6 +371,20 @@ void Mission::handleTakeoff(WorkItemType &new_work_item_type, mission_item_s nex
 					    _global_pos_sub.get().lat, _global_pos_sub.get().lon,
 					    _mission_item.lat, _mission_item.lon);
 
+		if (_navigator->wind_transition()
+		    && !(get_distance_to_next_waypoint(_global_pos_sub.get().lat, _global_pos_sub.get().lon,
+				    _mission_item.lat, _mission_item.lon) > 1.f)) {
+			// A takeoff point overhead does not define a departure bearing.
+			// Require a distinct following target or let heading alignment fail.
+			_mission_item.yaw = NAN;
+
+			if (num_found_items > 0 && get_distance_to_next_waypoint(_global_pos_sub.get().lat, _global_pos_sub.get().lon,
+					next_mission_items[0].lat, next_mission_items[0].lon) > 1.f) {
+				_mission_item.yaw = get_bearing_to_next_waypoint(_global_pos_sub.get().lat, _global_pos_sub.get().lon,
+						    next_mission_items[0].lat, next_mission_items[0].lon);
+			}
+		}
+
 		_mission_item.force_heading = true;
 
 		new_work_item_type = WorkItemType::WORK_ITEM_TYPE_ALIGN_HEADING;
@@ -415,20 +431,37 @@ void Mission::handleVtolTransition(WorkItemType &new_work_item_type, mission_ite
 	position_setpoint_triplet_s *pos_sp_triplet = _navigator->get_position_setpoint_triplet();
 
 	/* turn towards next waypoint before MC to FW transition */
+	const bool wind_request = _mission_item.nav_cmd == NAV_CMD_DO_VTOL_TRANSITION
+				  && _navigator->wind_transition()
+				  && int(_mission_item.params[0]) == vtol_vehicle_status_s::VEHICLE_VTOL_STATE_FW;
+
 	if (_mission_item.nav_cmd == NAV_CMD_DO_VTOL_TRANSITION
 	    && _work_item_type == WorkItemType::WORK_ITEM_TYPE_DEFAULT
 	    && new_work_item_type == WorkItemType::WORK_ITEM_TYPE_DEFAULT
 	    && _vehicle_status_sub.get().vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING
 	    && !_land_detected_sub.get().landed
-	    && (num_found_items > 0u)) {
+	    && (num_found_items > 0u || wind_request)) {
 
 		new_work_item_type = WorkItemType::WORK_ITEM_TYPE_ALIGN_HEADING;
 
 		_align_for_front_transition = int(_mission_item.params[0]) == vtol_vehicle_status_s::VEHICLE_VTOL_STATE_FW;
-		set_align_mission_item(&_mission_item, &next_mission_items[0u]);
+		const mission_item_s target = num_found_items ? next_mission_items[0] : mission_item_s{};
+		set_align_mission_item(&_mission_item, &target);
 
-		/* set position setpoint to target during the transition */
-		mission_item_to_position_setpoint(next_mission_items[0u], &pos_sp_triplet->current);
+		if (wind_request) {
+			if (!num_found_items || !(get_distance_to_next_waypoint(_global_pos_sub.get().lat, _global_pos_sub.get().lon,
+						   target.lat, target.lon) > 1.f)) {
+				_mission_item.yaw = NAN;
+			}
+
+			// The explicit bearing disables weather-vane yaw. Keep the position
+			// being held while aligning, even if the next waypoint has no yaw.
+			mission_item_to_position_setpoint(_mission_item, &pos_sp_triplet->current);
+			pos_sp_triplet->next.valid = false;
+
+		} else {
+			mission_item_to_position_setpoint(next_mission_items[0u], &pos_sp_triplet->current);
+		}
 	}
 
 	/* yaw is aligned now */

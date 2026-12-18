@@ -115,6 +115,7 @@ void Tailsitter::update_vtol_state()
 	if (_vtol_vehicle_status->fixed_wing_system_failure) {
 		// Failsafe event, switch to MC mode immediately
 		if (_vtol_mode != vtol_mode::MC_MODE) {
+			_bridge_fw_thrust = _vtol_mode == vtol_mode::FW_MODE;
 			_transition_start_timestamp = hrt_absolute_time();
 		}
 
@@ -128,6 +129,7 @@ void Tailsitter::update_vtol_state()
 
 		case vtol_mode::FW_MODE:
 			resetTransitionStates();
+			_bridge_fw_thrust = true;
 			_vtol_mode = vtol_mode::TRANSITION_BACK;
 			_back_trans_vertical_since = 0;
 			captureBackTransitionLeg();
@@ -216,6 +218,14 @@ void Tailsitter::update_vtol_state()
 		switch (_vtol_mode) {
 		case vtol_mode::MC_MODE:
 			// initialise a front transition
+			_bridge_fw_thrust = false;
+			_wind_active = _param_wind_enabled.get();
+
+			if (_wind_active && !beginWindTransition(hrt_absolute_time())) {
+				_attc->quadchute(QuadchuteReason::FrontTransitionInvalid);
+				break;
+			}
+
 			_vtol_mode = vtol_mode::TRANSITION_FRONT_P1;
 			resetTransitionStates();
 			break;
@@ -225,7 +235,7 @@ void Tailsitter::update_vtol_state()
 
 		case vtol_mode::TRANSITION_FRONT_P1: {
 
-				if (isFrontTransitionCompleted()) {
+				if (_wind_active ? updateWindTransition(hrt_absolute_time()) : isFrontTransitionCompleted()) {
 					_vtol_mode = vtol_mode::FW_MODE;
 					_trans_finished_ts = hrt_absolute_time();
 				}
@@ -239,6 +249,10 @@ void Tailsitter::update_vtol_state()
 			_trans_finished_ts = hrt_absolute_time();
 			break;
 		}
+	}
+
+	if (_vtol_mode != vtol_mode::TRANSITION_FRONT_P1) {
+		_wind_active = false;
 	}
 
 	if (_trim_state.active && _vtol_mode != vtol_mode::TRANSITION_BACK) {
@@ -267,6 +281,100 @@ void Tailsitter::update_vtol_state()
 		_common_vtol_mode = mode::TRANSITION_TO_MC;
 		break;
 	}
+}
+
+bool Tailsitter::frontInputsValid(hrt_abstime now, vehicle_angular_velocity_s &gyro)
+{
+	const Quatf attitude(_v_att->q);
+	return _v_control_mode->flag_armed && !_land_detected->landed
+	       && _v_control_mode->flag_control_attitude_enabled && _v_control_mode->flag_control_rates_enabled
+	       && _attc->fresh_sensor_airspeed() && getTransitionAirspeed() > 0.f
+	       && back_transition::fresh(now, _v_att->timestamp_sample, 100_ms)
+	       && attitude.isAllFinite() && fabsf(attitude.norm() - 1.f) < 0.01f
+	       && back_transition::fresh(now, _mc_virtual_att_sp->timestamp, 200_ms)
+	       && PX4_ISFINITE(_mc_virtual_att_sp->thrust_body[2])
+	       && _gyro_sub.copy(&gyro) && back_transition::fresh(hrt_absolute_time(), gyro.timestamp_sample, 100_ms)
+	       && Vector3f(gyro.xyz).isAllFinite();
+}
+
+bool Tailsitter::beginWindTransition(hrt_abstime now)
+{
+	vehicle_angular_velocity_s gyro{};
+	const float duration = _param_vt_f_trans_dur.get();
+	const float offset = math::radians(_param_fw_psp_off.get());
+
+	if (!frontInputsValid(now, gyro) || !(duration >= 0.1f && PX4_ISFINITE(duration))
+	    || !(fabsf(offset) < math::radians(29.f)) || !(getFrontTransitionTimeout() > getMinimumFrontTransitionTime())
+	    || Vector3f(gyro.xyz).norm() > math::radians(30.f)) {
+		return false;
+	}
+
+	const Quatf attitude = Quatf(_v_att->q).normalized();
+
+	if (attitude.dcm_z()(2) < cosf(math::radians(35.f))) {
+		return false;
+	}
+
+	const Eulerf entry(attitude);
+	_departure_yaw = entry.psi();
+
+	if (_attc->automatic_departure()) {
+		const auto &hold = _attc->get_pos_sp_triplet()->current;
+
+		if (!hold.valid || !PX4_ISFINITE(hold.yaw) || fabsf(wrap_pi(hold.yaw - entry.psi())) > math::radians(12.f)) {
+			return false;
+		}
+
+		_departure_yaw = hold.yaw;
+	}
+
+	_front_guidance.start(entry.phi(), entry.theta(), entry.psi(), duration, offset);
+	_front_sample = _v_att->timestamp_sample;
+	_front_reset = _v_att->quat_reset_counter;
+	_q_trans_sp = attitude;
+	return true;
+}
+
+bool Tailsitter::updateWindTransition(hrt_abstime now)
+{
+	const float elapsed = (now - _transition_start_timestamp) * 1.e-6f;
+	vehicle_angular_velocity_s gyro{};
+
+	if (elapsed >= getFrontTransitionTimeout()
+	    || (elapsed > getOpenLoopFrontTransitionTime() && _attc->get_calibrated_airspeed() < getBlendAirspeed())) {
+		_attc->quadchute(QuadchuteReason::TransitionTimeout);
+		_vtol_mode = vtol_mode::MC_MODE;
+		return false;
+	}
+
+	if (!frontInputsValid(now, gyro) || _v_att->quat_reset_counter != _front_reset
+	    || _v_att->timestamp_sample < _front_sample || _v_att->timestamp_sample - _front_sample > 100_ms) {
+		_attc->quadchute(QuadchuteReason::FrontTransitionInvalid);
+		_vtol_mode = vtol_mode::MC_MODE;
+		return false;
+	}
+
+	if (_v_att->timestamp_sample == _front_sample) {
+		return false;
+	}
+
+	const float dt = (_v_att->timestamp_sample - _front_sample) * 1.e-6f;
+	_front_sample = _v_att->timestamp_sample;
+	const Quatf attitude = Quatf(_v_att->q).normalized();
+	const auto target = _front_guidance.update(Eulerf(attitude).theta(), dt);
+	// Blend any residual mission heading error without a step at entry.
+	const float yaw = target.yaw + math::min(elapsed, 1.f) * wrap_pi(_departure_yaw - target.yaw);
+	_q_trans_sp = Eulerf(target.roll, target.pitch, yaw);
+
+	// Check the actual nose, not MC yaw (ill-conditioned near FW flight).
+	const Vector3f nose = -attitude.dcm_z();
+	const float along = nose(0) * cosf(_departure_yaw) + nose(1) * sinf(_departure_yaw);
+	const float tilt = atan2f(along, -nose(2));
+	const float heading_error = wrap_pi(atan2f(nose(1), nose(0)) - _departure_yaw);
+	const float bank = Eulerf(attitude * _q_fw_to_mc).phi();
+	const bool ready = _front_guidance.ready(tilt, heading_error, bank, _attc->get_calibrated_airspeed(),
+			   getTransitionAirspeed(), dt);
+	return ready && elapsed >= getMinimumFrontTransitionTime();
 }
 
 void Tailsitter::beginTrimTransition()
@@ -378,6 +486,15 @@ void Tailsitter::update_transition_state()
 
 	// we need the incoming (virtual) mc attitude setpoints to be recent, otherwise return (means the previous setpoint stays active)
 	if (_mc_virtual_att_sp->timestamp < (now - 1_s)) {
+		return;
+	}
+
+	if (_wind_active) {
+		// Guidance is advanced in the state machine, once per attitude sample.
+		_q_trans_sp.copyTo(_v_att_sp->q_d);
+		_v_att_sp->yaw_sp_move_rate = 0.f;
+		_v_att_sp->thrust_body[2] = _mc_virtual_att_sp->thrust_body[2];
+		_v_att_sp->timestamp = now;
 		return;
 	}
 
@@ -629,7 +746,7 @@ void Tailsitter::fill_actuator_outputs()
 
 		// for the short period after starting the backtransition where there is no thrust published yet from the MC controller,
 		// keep publishing the last FW thrust to keep the motors running
-		if (_vtol_mode != vtol_mode::TRANSITION_FRONT_P1 && hrt_elapsed_time(&_transition_start_timestamp) < 50_ms) {
+		if (_bridge_fw_thrust && hrt_elapsed_time(&_transition_start_timestamp) < 50_ms) {
 			_thrust_setpoint_0->xyz[2] = -_last_thr_in_fw_mode;
 		}
 

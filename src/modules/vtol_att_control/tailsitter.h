@@ -44,6 +44,7 @@
 
 #include "vtol_type.h"
 #include <lib/rate_control/BackTransition.hpp>
+#include <lib/rate_control/FrontTransition.hpp>
 #include <uORB/Publication.hpp>
 #include <uORB/Subscription.hpp>
 #include <uORB/topics/tailsitter_trim.h>
@@ -103,6 +104,16 @@ private:
 	void captureBackTransitionLeg();
 	void beginTrimTransition();
 	void updateTrimTransition(hrt_abstime now);
+	bool frontInputsValid(hrt_abstime now, vehicle_angular_velocity_s &gyro);
+	bool beginWindTransition(hrt_abstime now);
+	bool updateWindTransition(hrt_abstime now);
+
+	front_transition::Guidance _front_guidance{};
+	float _departure_yaw{0.f};
+	hrt_abstime _front_sample{0};
+	uint8_t _front_reset{0};
+	bool _wind_active{false};
+	bool _bridge_fw_thrust{false};
 
 	uORB::Subscription _gyro_sub{ORB_ID(vehicle_angular_velocity)};
 	uORB::Publication<tailsitter_trim_s> _trim_pub{ORB_ID(tailsitter_trim)};
@@ -130,6 +141,7 @@ private:
 
 	DEFINE_PARAMETERS_CUSTOM_PARENT(VtolType,
 					(ParamFloat<px4::params::FW_PSP_OFF>) _param_fw_psp_off,
+					(ParamBool<px4::params::VT_F_WIND_EN>) _param_wind_enabled,
 					(ParamBool<px4::params::VT_B_PATH_EN>) _param_vt_b_path_en,
 					(ParamFloat<px4::params::VT_B_PATH_P>) _param_vt_b_path_p,
 					(ParamFloat<px4::params::VT_B_PATH_D>) _param_vt_b_path_d,
