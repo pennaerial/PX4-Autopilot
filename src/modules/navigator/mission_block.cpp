@@ -388,8 +388,10 @@ MissionBlock::is_mission_item_reached_or_completed()
 	// Update the 'waypoint position reached' status (only for rotary wing flight)
 	const auto *status = _navigator->get_vstatus();
 	const bool rotary_wing = status->vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING;
+	const bool wind_alignment = _align_for_front_transition && rotary_wing && _navigator->wind_transition();
+	const float rate_limit = _navigator->transition_heading_rate_limit();
 	const bool check_settling = _align_for_front_transition && status->is_vtol_tailsitter && rotary_wing
-				    && _navigator->transition_heading_rate_limit() > 0.f;
+				    && (wind_alignment || rate_limit > 0.f);
 
 	if (_waypoint_position_reached && (!_waypoint_yaw_reached || check_settling)) {
 		const auto *local = _navigator->get_local_position();
@@ -397,10 +399,13 @@ MissionBlock::is_mission_item_reached_or_completed()
 					   && local->heading_good_for_control;
 
 		if (check_settling) {
+			// An opt-in wind departure always needs a settled heading, including
+			// when the optional legacy rate gate is set to zero.
+			const float max_rate = wind_alignment && rate_limit <= 0.f ? math::radians(15.f) : rate_limit;
+			const float dwell = _navigator->transition_heading_dwell();
 			_waypoint_yaw_reached = _transition_heading_settling.update(now, local->timestamp_sample,
 						local->heading_reset_counter, local->heading, _mission_item.yaw, check_heading,
-						_navigator->get_yaw_threshold(), _navigator->transition_heading_rate_limit(),
-						_navigator->transition_heading_dwell());
+						_navigator->get_yaw_threshold(), max_rate, wind_alignment ? fmaxf(0.5f, dwell) : dwell);
 
 		} else if (check_heading) {
 			const float yaw_err = wrap_pi(_mission_item.yaw - local->heading);

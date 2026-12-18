@@ -212,6 +212,8 @@ set(msg_files
 	SensorUwb.msg
 	SensorAirflow.msg
 	SystemPower.msg
+	TailsitterTrim.msg
+	TailsitterTrimApplied.msg
 	TakeoffStatus.msg
 	TaskStackInfo.msg
 	TecsStatus.msg
