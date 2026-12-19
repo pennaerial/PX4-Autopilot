@@ -1,0 +1,51 @@
+name: Penn AiR tailsitter firmware
+on:
+  push:
+    branches: [research/tailsitter-controls]
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: ghcr.io/px4/px4-dev:v1.16.0-rc1-258-g0369abd556
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: ark_fpv_vtol
+            board: 59
+          - target: px4_fmu-v6c_pennair_advanced
+            board: 56
+    env:
+      TARGET: ${{ matrix.target }}
+      BOARD: ${{ matrix.board }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check transition guidance
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mkdir -p build
+          g++ -std=c++17 -Wall -Wextra -Werror -I. test/pennair/front_transition.cpp -o build/check-front
+          build/check-front
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc test/pennair/back_transition.cpp -o build/check-back
+          build/check-back > build/back.csv
+      - name: Build and check firmware
+        run: |
+          make "$TARGET"
+          python3 test/pennair/check_image.py "$TARGET" "$BOARD"
+          mkdir -p output
+          cp "build/$TARGET/$TARGET.px4" "output/$TARGET-$(git rev-parse --short=12 HEAD).px4"
+          cp test/pennair/hover-yaw-simulation.params output/
+          cd output
+          sha256sum *.px4 *.params > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}-${{ github.sha }}
+          path: output/
+          if-no-files-found: error
+          retention-days: 30

@@ -18,7 +18,7 @@ The experiment samples configuration at entry. `VT_B_TR_EN` defaults to 0. When 
 
 ## Reproduce
 
-Use a clean checkout of this branch with recursive submodules. The tested source also includes the 16 files from the [shared hover release](https://github.com/pennaerial/advanced-class-2026-2027/releases/tag/hover-autotuner-2026-12-18). Verify and extract `pennair-hover-transition-source.tar.gz` at the root as in the [team setup guide](https://github.com/pennaerial/advanced-class-2026-2027/blob/main/controls/docs/setup.md), keeping this branch checked out. The files do not overlap the trim diff. The ARK target requires this overlay.
+Use a clean checkout of `research/tailsitter-controls` with recursive submodules. This branch includes the hover waveform sources, ARK target and [front transition experiment](front-transition.md). Both experimental transitions default to disabled. The [yaw comparison](hover-yaw-simulation.params) is for simulation or hardware-in-the-loop evaluation only.
 
 ```sh
 make px4_sitl_default

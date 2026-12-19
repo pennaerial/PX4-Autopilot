@@ -11,7 +11,7 @@ Simulation only. `VT_F_WIND_EN` defaults to zero. The December 17 readback disab
 
 ## Reproduction
 
-Use the same hover source overlay and build environment as the [back-transition tests](README.md). From the PX4 root with `PX4` set to that absolute checkout path, run
+Use the same checkout and build environment as the [back-transition tests](README.md). From the PX4 root with `PX4` set to that absolute checkout path, run
 
 ```sh
 make px4_sitl_default

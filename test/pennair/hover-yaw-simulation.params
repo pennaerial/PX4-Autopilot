@@ -1,0 +1,6 @@
+# Penn AiR hover yaw - first simulation/HIL comparison only
+# Changes relative to the December 18 Position-mode hover settings.
+# Resolve compass faults before flight. Reboot after changing logging profile.
+# Vehicle-Id Component-Id Name Value Type
+1	1	FW_HOV_Y_P	0.060	9
+1	1	SDLOG_PROFILE	27	6
