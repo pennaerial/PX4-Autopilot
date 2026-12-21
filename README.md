@@ -31,6 +31,9 @@ The [PX4 User Guide](https://docs.px4.io/main/en/) explains how to assemble [sup
 
 ## Changing Code and Contributing
 
+For Penn AiR Advanced Class firmware, open pull requests against `advanced/flight` in [pennaerial/PX4-Autopilot](https://github.com/pennaerial/PX4-Autopilot/tree/advanced/flight).
+See the [VTOL runway takeoff notes](records/vtol-runway-takeoff.md) and [December 5 firmware changes](records/2026-12-05-firmware.md) for background.
+
 This [Developer Guide](https://docs.px4.io/main/en/development/development.html) is for software developers who want to modify the flight stack and middleware (e.g. to add new flight modes), hardware integrators who want to support new flight controller boards and peripherals, and anyone who wants to get PX4 working on a new (unsupported) airframe/vehicle.
 
 Developers should read the [Guide for Contributions](https://docs.px4.io/main/en/contribute/).
