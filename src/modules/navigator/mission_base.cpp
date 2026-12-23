@@ -616,14 +616,21 @@ bool MissionBase::activeItemComplete()
 	const auto &status = _vehicle_status_sub.get();
 
 	if (status.in_transition_mode || status.vehicle_type != vehicle_status_s::VEHICLE_TYPE_ROTARY_WING) {
-		_vtol_land_settling.reset();
+		_vtol_land_settling.resetEvidence();
 		return false;
 	}
 
 	const auto &global = _global_pos_sub.get();
 	const float distance = get_distance_to_next_waypoint(global.lat, global.lon, _mission_item.lat, _mission_item.lon);
-	return _vtol_land_settling.update(hrt_absolute_time(), global, *_navigator->get_local_position(),
-					  distance, _mission_item.acceptance_radius);
+	const auto result = _vtol_land_settling.update(hrt_absolute_time(), global, *_navigator->get_local_position(), distance);
+
+	if (result == VtolLandSettling::Result::TimedOut) {
+		// Completing this intermediate item reloads VTOL Land at the original coordinates.
+		events::send(events::ID("vtol_land_settling_timeout"), events::Log::Warning,
+			     "VTOL landing did not settle in time. Descending toward landing point");
+	}
+
+	return result != VtolLandSettling::Result::Waiting;
 }
 
 void MissionBase::handleLanding(WorkItemType &new_work_item_type, mission_item_s next_mission_items[],
@@ -696,11 +703,32 @@ void MissionBase::handleLanding(WorkItemType &new_work_item_type, mission_item_s
 			const float acceptance_radius = _navigator->get_acceptance_radius();
 
 			if (vertical) {
-				// Stop at the target even if already inside NAV_ACC_RAD. Never offer
-				// a lower look-ahead setpoint during the correction.
+				// Use landing-specific criteria and no lower look-ahead setpoint during the correction.
 				new_work_item_type = WorkItemType::WORK_ITEM_TYPE_VTOL_LAND_SETTLE;
-				_vtol_land_settling.reset();
-				_mission_item.acceptance_radius = math::min(acceptance_radius, VtolLandSettling::radius_m);
+				const float radius = _param_mis_vt_lnd_rad.get();
+				const float speed = _param_mis_vt_lnd_vel.get();
+				const float dwell = _param_mis_vt_lnd_t.get();
+				const float timeout = _param_mis_vt_lnd_tout.get();
+				VtolLandSettling::Limits limits{};
+
+				if (PX4_ISFINITE(radius)) {
+					limits.radius_m = math::constrain(radius, 0.01f, 10.f);
+				}
+
+				if (PX4_ISFINITE(speed)) {
+					limits.speed_m_s = math::constrain(speed, 0.01f, 5.f);
+				}
+
+				if (PX4_ISFINITE(dwell)) {
+					limits.dwell_us = static_cast<uint64_t>(math::constrain(dwell, 0.01f, 10.f) * 1_s);
+				}
+
+				if (PX4_ISFINITE(timeout)) {
+					limits.timeout_us = static_cast<uint64_t>(math::constrain(timeout, 1.f, 120.f) * 1_s);
+				}
+
+				_vtol_land_settling.start(limits);
+				_mission_item.acceptance_radius = limits.radius_m;
 				num_found_items = 0;
 				pos_sp_triplet->next.valid = false;
 

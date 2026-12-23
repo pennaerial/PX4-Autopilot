@@ -1,0 +1,28 @@
+run,model,revision,scenario,option,timeout_s,mc_to_land_s,mc_to_touchdown_s,correction_to_land_s,handoff_error_m,handoff_speed_m_s,touchdown_error_m,touchdown_position_source,outcome,failsafe
+review-baseline0a,standard VTOL,bfe69bd313,legacy reference,0,,2.532,35.832,2.532,9.912,4.105,0.348,ground truth,Touchdown,false
+review-baseline1,standard VTOL,bfe69bd313,legacy reference,1,,2.392,37.536,2.392,9.865,4.049,0.584,ground truth,Touchdown,false
+review-revised0,standard VTOL,review,legacy,0,,9.488,34.680,9.488,9.991,0.621,0.419,ground truth,Touchdown,false
+review-revised1,standard VTOL,review,legacy,1,,2.024,36.288,2.024,9.943,3.837,0.775,ground truth,Touchdown,false
+review-legacy0-tuned,standard VTOL,review,legacy with 1 cm radius and 1 s timeout,0,,2.584,41.160,2.584,9.870,4.190,0.424,ground truth,Touchdown,false
+review-legacy1-tuned,standard VTOL,review,legacy with 1 cm radius and 1 s timeout,1,,7.472,33.600,7.472,9.992,0.575,0.564,ground truth,Touchdown,false
+review-revised2,standard VTOL,review,level correction,2,30,7.536,41.112,7.536,0.673,0.435,0.538,ground truth,Touchdown,false
+review-revised3,standard VTOL,review,entry above floor,3,30,18.712,41.456,18.712,0.635,0.346,0.128,ground truth,Touchdown,false
+review-below-floor,standard VTOL,review,entry below floor,3,30,9.688,28.156,9.688,0.628,0.209,0.847,ground truth,Touchdown,false
+review-over-target,standard VTOL,review,entry over target,3,30,0.520,22.928,0.520,0.183,0.011,1.285,ground truth,Touchdown,false
+review-hold-resume,standard VTOL,review,Hold and resume,2,30,10.592,44.544,7.824,0.347,0.325,0.472,ground truth,Touchdown,false
+review-pad-speed-timeout-final,standard VTOL,review,timeout inside radius and above speed limit,2,1,1.016,24.480,1.016,0.037,0.031,0.288,ground truth,Touchdown,false
+review-persistent-offset,standard VTOL,review,timeout outside radius,3,1,1.068,34.892,1.068,15.534,2.216,0.426,ground truth,Touchdown,false
+zenith-calm-p2-30,Zenith JSBSim,review,calm,2,30,30.063,113.292,30.063,58.066,3.139,0.688,plant state,ground contact,false
+zenith-calm-p3-30,Zenith JSBSim,review,calm,3,30,30.067,84.796,30.067,88.442,1.982,0.691,plant state,ground contact,false
+zenith-headwind-p2-30,Zenith JSBSim,review,headwind,2,30,30.063,113.538,30.063,32.926,3.134,0.668,plant state,ground contact,false
+zenith-headwind-p3-30,Zenith JSBSim,review,headwind,3,30,30.067,84.888,30.067,74.252,1.655,0.704,plant state,ground contact,false
+zenith-tailwind-p2-30,Zenith JSBSim,review,tailwind,2,30,30.063,113.075,30.063,80.922,3.145,0.666,plant state,ground contact,false
+zenith-tailwind-p3-30,Zenith JSBSim,review,tailwind,3,30,30.067,84.767,30.067,103.497,2.320,1.033,plant state,ground contact,false
+zenith-crosswind-p2-30,Zenith JSBSim,review,crosswind,2,30,30.063,113.342,30.063,57.657,3.145,0.664,plant state,ground contact,false
+zenith-crosswind-p2-30-parallel,Zenith JSBSim,review,crosswind,2,30,30.063,113.329,30.063,57.498,3.149,0.666,plant state,ground contact,false
+zenith-crosswind-p3-30,Zenith JSBSim,review,crosswind,3,30,30.063,85.246,30.063,87.970,1.968,0.706,plant state,ground contact,false
+zenith-crosswind-p3-30-parallel,Zenith JSBSim,review,crosswind,3,30,30.071,85.146,30.071,87.902,1.976,0.709,plant state,ground contact,false
+zenith-gust-p2-30,Zenith JSBSim,review,gust,2,30,30.067,113.354,30.067,58.040,3.206,0.657,plant state,ground contact,false
+zenith-gust-p2-30-parallel,Zenith JSBSim,review,gust,2,30,30.063,113.217,30.063,57.915,3.206,0.674,plant state,ground contact,false
+zenith-gust-p3-30,Zenith JSBSim,review,gust,3,30,30.067,84.646,30.067,87.513,2.055,0.687,plant state,ground contact,false
+zenith-gust-p3-30-parallel,Zenith JSBSim,review,gust,3,30,30.063,85.017,30.063,89.237,2.075,0.715,plant state,ground contact,false

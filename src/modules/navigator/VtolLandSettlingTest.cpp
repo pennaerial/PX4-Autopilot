@@ -37,6 +37,8 @@
 class VtolLandSettlingTest : public ::testing::Test
 {
 protected:
+	using Result = VtolLandSettling::Result;
+
 	VtolLandSettling gate;
 	vehicle_global_position_s global{};
 	vehicle_local_position_s local{};
@@ -50,7 +52,7 @@ protected:
 	bool sample(uint64_t t, float distance = 0.5f)
 	{
 		global.timestamp_sample = local.timestamp_sample = t;
-		return gate.update(t, global, local, distance, VtolLandSettling::radius_m);
+		return gate.update(t, global, local, distance) == Result::Settled;
 	}
 };
 
@@ -68,7 +70,7 @@ TEST_F(VtolLandSettlingTest, RequiresContinuousPositionAndSpeed)
 	EXPECT_FALSE(sample(1000000));
 	EXPECT_FALSE(sample(1200000));
 	EXPECT_TRUE(sample(1300000, 1.f));
-	gate.reset();
+	gate.resetEvidence();
 	EXPECT_FALSE(sample(1400000));
 }
 
@@ -77,8 +79,8 @@ TEST_F(VtolLandSettlingTest, RejectsBadOrStaleEstimates)
 	EXPECT_FALSE(sample(100000));
 	EXPECT_FALSE(sample(300000));
 	EXPECT_FALSE(sample(500000));
-	EXPECT_FALSE(gate.update(600000, global, local, 0.f, 1.f)); // duplicate sample
-	EXPECT_FALSE(gate.update(800000, global, local, 0.f, 1.f));
+	EXPECT_EQ(gate.update(600000, global, local, 0.f), Result::Waiting); // duplicate sample
+	EXPECT_EQ(gate.update(800000, global, local, 0.f), Result::Waiting);
 	EXPECT_FALSE(sample(900000));
 	global.lat_lon_valid = false;
 	EXPECT_FALSE(sample(1000000));
@@ -107,20 +109,106 @@ TEST_F(VtolLandSettlingTest, RejectsBadOrStaleEstimates)
 
 TEST_F(VtolLandSettlingTest, RespectsTighterRadiusAndBothSampleClocks)
 {
+	gate.start({0.5f, 0.25f, 500000, 30000000});
 	EXPECT_FALSE(sample(100000));
 	EXPECT_FALSE(sample(300000));
 	EXPECT_FALSE(sample(500000));
-	global.timestamp_sample = local.timestamp_sample = 600000;
-	EXPECT_FALSE(gate.update(600000, global, local, 0.6f, 0.5f));
+	EXPECT_FALSE(sample(600000, 0.6f));
 	EXPECT_FALSE(sample(700000));
 	EXPECT_FALSE(sample(900000));
 	EXPECT_FALSE(sample(1100000));
 	local.timestamp_sample = 1200000;
-	EXPECT_FALSE(gate.update(1200000, global, local, 0.f, 1.f));
+	EXPECT_EQ(gate.update(1200000, global, local, 0.f), Result::Waiting);
 	global.timestamp_sample = 1200000;
-	EXPECT_TRUE(gate.update(1200000, global, local, 0.f, 1.f));
+	EXPECT_EQ(gate.update(1200000, global, local, 0.f), Result::Settled);
 	global.alt_valid = false;
 	EXPECT_FALSE(sample(1300000));
+}
+
+TEST_F(VtolLandSettlingTest, LateQualifyingSpeedCannotCreditOlderPosition)
+{
+	global.timestamp_sample = 800000;
+	local.timestamp_sample = 950000;
+	local.vx = 0.7f;
+	EXPECT_EQ(gate.update(950000, global, local, 0.f), Result::Waiting);
+	local.timestamp_sample = 1000000;
+	local.vx = 0.5f;
+	EXPECT_EQ(gate.update(1000000, global, local, 0.f), Result::Waiting);
+	EXPECT_FALSE(sample(1050000));
+	EXPECT_FALSE(sample(1250000));
+	EXPECT_FALSE(sample(1300000));
+	EXPECT_FALSE(sample(1499999));
+	EXPECT_TRUE(sample(1500000));
+}
+
+TEST_F(VtolLandSettlingTest, LateQualifyingPositionCannotCreditOlderVelocity)
+{
+	global.timestamp_sample = 950000;
+	local.timestamp_sample = 800000;
+	EXPECT_EQ(gate.update(950000, global, local, 1.1f), Result::Waiting);
+	global.timestamp_sample = 1000000;
+	EXPECT_EQ(gate.update(1000000, global, local, 1.f), Result::Waiting);
+	EXPECT_FALSE(sample(1050000));
+	EXPECT_FALSE(sample(1250000));
+	EXPECT_FALSE(sample(1300000));
+	EXPECT_FALSE(sample(1499999));
+	EXPECT_TRUE(sample(1500000));
+}
+
+TEST_F(VtolLandSettlingTest, ReversalOfEitherClockInvalidatesOverlap)
+{
+	EXPECT_FALSE(sample(100000));
+	EXPECT_FALSE(sample(300000));
+	global.timestamp_sample = 500000;
+	EXPECT_EQ(gate.update(500000, global, local, 0.f), Result::Waiting);
+	global.timestamp_sample = 450000; // The older stream's timestamp hasn't moved backward.
+	EXPECT_EQ(gate.update(500000, global, local, 0.f), Result::Waiting);
+	EXPECT_FALSE(sample(550000));
+	EXPECT_FALSE(sample(600000));
+	EXPECT_FALSE(sample(800000));
+	EXPECT_TRUE(sample(950000));
+}
+
+TEST_F(VtolLandSettlingTest, TimeoutEndsFailedAttemptRegardlessOfPositionOrSpeed)
+{
+	gate.start({1.f, 0.5f, 500000, 1000000});
+	EXPECT_FALSE(sample(100000, 2.f));
+	EXPECT_FALSE(sample(300000, 2.f));
+	EXPECT_FALSE(sample(500000, 2.f));
+	EXPECT_FALSE(sample(700000, 2.f));
+	EXPECT_FALSE(sample(900000, 2.f));
+	global.timestamp_sample = local.timestamp_sample = 1100000;
+	EXPECT_EQ(gate.update(1100000, global, local, 2.f), Result::TimedOut);
+
+	gate.start({1.f, 0.5f, 500000, 1000000});
+	local.vx = 0.7f;
+	EXPECT_FALSE(sample(2000000, 0.f));
+	local.vx = 0.4f;
+	EXPECT_FALSE(sample(2200000, 0.f));
+	local.vx = 0.7f;
+	EXPECT_FALSE(sample(2400000, 0.f));
+	local.vx = 0.4f;
+	EXPECT_FALSE(sample(2600000, 0.f));
+	EXPECT_FALSE(sample(2800000, 0.f));
+	local.vx = 0.7f;
+	global.timestamp_sample = local.timestamp_sample = 3000000;
+	EXPECT_EQ(gate.update(3000000, global, local, 0.f), Result::TimedOut);
+}
+
+TEST_F(VtolLandSettlingTest, ResumingRequiresNewEvidenceAndUsesConfiguredLimits)
+{
+	gate.start({0.15f, 0.25f, 200000, 1000000});
+	local.vx = 0.3f;
+	EXPECT_FALSE(sample(100000, 0.14f));
+	local.vx = 0.24f;
+	EXPECT_FALSE(sample(300000, 0.16f));
+	EXPECT_FALSE(sample(400000, 0.14f));
+	EXPECT_TRUE(sample(600000, 0.14f));
+
+	gate.start({0.15f, 0.25f, 200000, 1000000});
+	EXPECT_EQ(gate.update(700000, global, local, 0.14f), Result::Waiting);
+	EXPECT_FALSE(sample(800000, 0.14f));
+	EXPECT_TRUE(sample(900000, 0.14f));
 }
 
 TEST_F(VtolLandSettlingTest, DiagonalApproachUsesTouchdownAltitudeAndNeverCommandsAClimb)
@@ -154,7 +242,7 @@ TEST_F(VtolLandSettlingTest, RestartsOnTimeReversalOrSpeedExcursion)
 	EXPECT_FALSE(sample(1250000));
 	EXPECT_TRUE(sample(1500000));
 	local.timestamp_sample = 1500001;
-	EXPECT_FALSE(gate.update(1500000, global, local, 0.f, 1.f));
+	EXPECT_EQ(gate.update(1500000, global, local, 0.f), Result::Waiting);
 	EXPECT_FALSE(sample(1600000));
 }
 

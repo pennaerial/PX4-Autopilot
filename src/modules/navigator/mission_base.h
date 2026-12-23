@@ -492,6 +492,10 @@ private:
 	DEFINE_PARAMETERS_CUSTOM_PARENT(
 		ModuleParams,
 		(ParamFloat<px4::params::MIS_VT_LND_ALT>) _param_mis_vt_lnd_alt,
+		(ParamFloat<px4::params::MIS_VT_LND_RAD>) _param_mis_vt_lnd_rad,
+		(ParamFloat<px4::params::MIS_VT_LND_VEL>) _param_mis_vt_lnd_vel,
+		(ParamFloat<px4::params::MIS_VT_LND_T>) _param_mis_vt_lnd_t,
+		(ParamFloat<px4::params::MIS_VT_LND_TOUT>) _param_mis_vt_lnd_tout,
 		(ParamInt<px4::params::MIS_MNT_YAW_CTL>) _param_mis_mnt_yaw_ctl
 	)
 

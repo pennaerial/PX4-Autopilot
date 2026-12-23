@@ -42,7 +42,14 @@
 class VtolLandSettling
 {
 public:
-	static constexpr float radius_m = 1.f;
+	struct Limits {
+		float radius_m{1.f};
+		float speed_m_s{0.5f};
+		uint64_t dwell_us{500000};
+		uint64_t timeout_us{30000000};
+	};
+
+	enum class Result { Waiting, Settled, TimedOut };
 
 	// Option 3 only. Both absolute altitudes use AMSL. Choose a single 3D target
 	// at MC entry so a late horizontal arrival cannot keep lowering the target.
@@ -61,43 +68,78 @@ public:
 		return floor_alt;
 	}
 
-	void reset() { _last_sample = 0; }
+	void start(const Limits &limits)
+	{
+		_limits = limits;
+		_attempt_start = 0;
+		resetEvidence();
+	}
 
-	bool update(uint64_t now, const vehicle_global_position_s &global, const vehicle_local_position_s &local,
-		    float distance_m, float radius)
+	void resetEvidence()
+	{
+		_last_position = 0;
+		_last_velocity = 0;
+	}
+
+	Result update(uint64_t now, const vehicle_global_position_s &global, const vehicle_local_position_s &local,
+		      float distance_m)
+	{
+		if (_attempt_start == 0 || now < _attempt_start) {
+			_attempt_start = now;
+			resetEvidence();
+		}
+
+		if (settled(now, global, local, distance_m)) {
+			return Result::Settled;
+		}
+
+		return now - _attempt_start >= _limits.timeout_us ? Result::TimedOut : Result::Waiting;
+	}
+
+private:
+	bool settled(uint64_t now, const vehicle_global_position_s &global, const vehicle_local_position_s &local,
+		     float distance_m)
 	{
 		constexpr uint64_t max_gap_us = 250000;
-		constexpr uint64_t dwell_us = 500000;
-		constexpr float max_speed = 0.5f; // m/s
+		const uint64_t position = global.timestamp_sample;
+		const uint64_t velocity = local.timestamp_sample;
 
 		const auto fresh = [now](uint64_t t) { return t && t <= now && now - t <= max_gap_us; };
 
-		if (!fresh(global.timestamp_sample) || !fresh(local.timestamp_sample)
+		if (!fresh(position) || !fresh(velocity)
 		    || !global.lat_lon_valid || !global.alt_valid || !std::isfinite(global.alt)
 		    || !local.xy_valid || !local.v_xy_valid
-		    || !(distance_m >= 0.f && distance_m <= radius)
-		    || !(local.vx * local.vx + local.vy * local.vy <= max_speed * max_speed)) {
-			reset();
+		    || !(distance_m >= 0.f && distance_m <= _limits.radius_m)
+		    || !(local.vx * local.vx + local.vy * local.vy <= _limits.speed_m_s * _limits.speed_m_s)) {
+			resetEvidence();
 			return false;
 		}
 
-		// Repeated navigator cycles with the same measurements cannot advance the dwell.
-		const uint64_t sample = global.timestamp_sample < local.timestamp_sample
-					? global.timestamp_sample : local.timestamp_sample;
-
-		if (!_last_sample || sample < _last_sample || sample - _last_sample > max_gap_us
+		if (!_last_position || position < _last_position || velocity < _last_velocity
+		    || position - _last_position > max_gap_us || velocity - _last_velocity > max_gap_us
 		    || global.lat_lon_reset_counter != _position_reset || local.vxy_reset_counter != _velocity_reset) {
-			_since = sample;
+			// Both streams must have qualifying evidence before the interval begins.
+			_since = position > velocity ? position : velocity;
+
+			if (_since < _attempt_start) {
+				_since = _attempt_start;
+			}
+
 			_position_reset = global.lat_lon_reset_counter;
 			_velocity_reset = local.vxy_reset_counter;
 		}
 
-		_last_sample = sample;
-		return sample - _since >= dwell_us;
+		_last_position = position;
+		_last_velocity = velocity;
+		// The slower stream limits how far the overlap can extend.
+		const uint64_t overlap_end = position < velocity ? position : velocity;
+		return overlap_end >= _since && overlap_end - _since >= _limits.dwell_us;
 	}
 
-private:
-	uint64_t _last_sample{0};
+	Limits _limits{};
+	uint64_t _attempt_start{0};
+	uint64_t _last_position{0};
+	uint64_t _last_velocity{0};
 	uint64_t _since{0};
 	uint8_t _position_reset{0};
 	uint8_t _velocity_reset{0};
