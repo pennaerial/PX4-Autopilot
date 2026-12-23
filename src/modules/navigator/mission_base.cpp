@@ -281,7 +281,7 @@ MissionBase::on_active()
 	}
 
 	// check if heading alignment is necessary, and add it to the current mission item if necessary
-	if (_align_heading_necessary && is_mission_item_reached_or_completed()) {
+	if (_align_heading_necessary && activeItemComplete()) {
 
 		// add yaw alignment requirement on the current mission item
 		int32_t next_mission_item_index;
@@ -333,10 +333,10 @@ MissionBase::on_active()
 	}
 
 	/* lets check if we reached the current mission item */
-	if (_mission_type != MissionType::MISSION_TYPE_NONE && is_mission_item_reached_or_completed()) {
-		/* If we just completed a takeoff which was inserted before the right waypoint,
-		   there is no need to report that we reached it because we didn't. */
-		if (_work_item_type != WorkItemType::WORK_ITEM_TYPE_CLIMB) {
+	if (_mission_type != MissionType::MISSION_TYPE_NONE && activeItemComplete()) {
+		// Don't report an inserted climb or an intermediate vertical landing step as mission item completion.
+		if (_work_item_type != WorkItemType::WORK_ITEM_TYPE_CLIMB &&
+		    !(_mission_item.vtol_land_vertical && _work_item_type != WorkItemType::WORK_ITEM_TYPE_DEFAULT)) {
 			set_mission_item_reached();
 		}
 
@@ -607,6 +607,25 @@ bool MissionBase::do_need_move_to_item()
 	return d_current > _navigator->get_acceptance_radius();
 }
 
+bool MissionBase::activeItemComplete()
+{
+	if (_work_item_type != WorkItemType::WORK_ITEM_TYPE_VTOL_LAND_SETTLE) {
+		return is_mission_item_reached_or_completed();
+	}
+
+	const auto &status = _vehicle_status_sub.get();
+
+	if (status.in_transition_mode || status.vehicle_type != vehicle_status_s::VEHICLE_TYPE_ROTARY_WING) {
+		_vtol_land_settling.reset();
+		return false;
+	}
+
+	const auto &global = _global_pos_sub.get();
+	const float distance = get_distance_to_next_waypoint(global.lat, global.lon, _mission_item.lat, _mission_item.lon);
+	return _vtol_land_settling.update(hrt_absolute_time(), global, *_navigator->get_local_position(),
+					  distance, _mission_item.acceptance_radius);
+}
+
 void MissionBase::handleLanding(WorkItemType &new_work_item_type, mission_item_s next_mission_items[],
 				size_t &num_found_items)
 {
@@ -663,30 +682,58 @@ void MissionBase::handleLanding(WorkItemType &new_work_item_type, mission_item_s
 		}
 
 	} else if (needs_to_land) {
-		/* move to landing waypoint before descent if necessary */
-		if ((_vehicle_status_sub.get().vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING) &&
-		    do_need_move_to_item() &&
-		    (_work_item_type == WorkItemType::WORK_ITEM_TYPE_DEFAULT ||
-		     _work_item_type == WorkItemType::WORK_ITEM_TYPE_MOVE_TO_LAND_AFTER_TRANSITION)) {
+		const bool vertical = _mission_item.nav_cmd == NAV_CMD_VTOL_LAND && _mission_item.vtol_land_vertical;
 
-			new_work_item_type = WorkItemType::WORK_ITEM_TYPE_MOVE_TO_LAND;
+		// A VTOL may also reach MC mode early, before the planned transition command.
+		const bool prepare_descent = vertical ? _work_item_type != WorkItemType::WORK_ITEM_TYPE_VTOL_LAND_SETTLE :
+					     (_work_item_type == WorkItemType::WORK_ITEM_TYPE_DEFAULT ||
+					      _work_item_type == WorkItemType::WORK_ITEM_TYPE_MOVE_TO_LAND_AFTER_TRANSITION);
 
-			/* use current mission item as next position item */
-			num_found_items = 1u;
-			next_mission_items[0u] = _mission_item;
+		if (_vehicle_status_sub.get().vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING &&
+		    prepare_descent && (vertical || do_need_move_to_item())) {
 
-			/*
-				* Ignoring waypoint altitude:
-				* Set altitude to the same as we have now to prevent descending too fast into
-				* the ground. Actual landing will descend anyway until it touches down.
-				* XXX: We might want to change that at some point if it is clear to the user
-				* what the altitude means on this waypoint type.
-				*/
 			float altitude = _global_pos_sub.get().alt;
+			const float acceptance_radius = _navigator->get_acceptance_radius();
 
-			if (pos_sp_triplet->current.valid
-			    && pos_sp_triplet->current.type == position_setpoint_s::SETPOINT_TYPE_POSITION) {
-				altitude = pos_sp_triplet->current.alt;
+			if (vertical) {
+				// Stop at the target even if already inside NAV_ACC_RAD. Never offer
+				// a lower look-ahead setpoint during the correction.
+				new_work_item_type = WorkItemType::WORK_ITEM_TYPE_VTOL_LAND_SETTLE;
+				_vtol_land_settling.reset();
+				_mission_item.acceptance_radius = math::min(acceptance_radius, VtolLandSettling::radius_m);
+				num_found_items = 0;
+				pos_sp_triplet->next.valid = false;
+
+				if (!_global_pos_sub.get().alt_valid || !PX4_ISFINITE(altitude)) {
+					const auto &local = *_navigator->get_local_position();
+
+					if (local.z_valid && local.z_global && PX4_ISFINITE(local.ref_alt) && PX4_ISFINITE(local.z)) {
+						altitude = local.ref_alt - local.z;
+
+					} else if (pos_sp_triplet->current.valid
+						   && pos_sp_triplet->current.type == position_setpoint_s::SETPOINT_TYPE_POSITION) {
+						altitude = pos_sp_triplet->current.alt;
+					}
+
+				} else if (_mission_item.vtol_land_diagonal) {
+					// Use the original landing frame before replacing the item with an absolute waypoint.
+					const auto &global = _global_pos_sub.get();
+					const float distance = get_distance_to_next_waypoint(global.lat, global.lon, _mission_item.lat, _mission_item.lon);
+					altitude = VtolLandSettling::diagonalTargetAltitude(hrt_absolute_time(), global, altitude,
+							get_absolute_altitude_for_item(_mission_item), _param_mis_vt_lnd_alt.get(),
+							distance, _mission_item.acceptance_radius);
+				}
+
+			} else {
+				new_work_item_type = WorkItemType::WORK_ITEM_TYPE_MOVE_TO_LAND;
+				num_found_items = 1u;
+				next_mission_items[0u] = _mission_item;
+				_mission_item.acceptance_radius = acceptance_radius;
+
+				if (pos_sp_triplet->current.valid
+				    && pos_sp_triplet->current.type == position_setpoint_s::SETPOINT_TYPE_POSITION) {
+					altitude = pos_sp_triplet->current.alt;
+				}
 			}
 
 			_mission_item.altitude = altitude;
@@ -696,7 +743,6 @@ void MissionBase::handleLanding(WorkItemType &new_work_item_type, mission_item_s
 
 			// have to reset here because these field were used in set_vtol_transition_item
 			_mission_item.time_inside = 0.f;
-			_mission_item.acceptance_radius = _navigator->get_acceptance_radius();
 
 			// make previous setpoint invalid, such that there will be no prev-current line following.
 			// if the vehicle drifted off the path during back-transition it should just go straight to the landing point

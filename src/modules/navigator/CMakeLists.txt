@@ -73,3 +73,7 @@ px4_add_module(
 	)
 
 px4_add_unit_gtest(SRC TransitionHeadingSettlingTest.cpp)
+px4_add_unit_gtest(SRC VtolLandSettlingTest.cpp)
+if(TARGET unit-VtolLandSettling)
+	add_dependencies(unit-VtolLandSettling uorb_headers)
+endif()

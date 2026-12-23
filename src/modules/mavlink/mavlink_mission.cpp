@@ -57,6 +57,9 @@
 
 using matrix::wrap_2pi;
 
+// Penn AiR extension to MAV_CMD_NAV_VTOL_LAND param1.
+static constexpr float VTOL_LAND_DIAGONAL = 3.f;
+
 dm_item_t MavlinkMissionManager::_mission_dataman_id = DM_KEY_WAYPOINTS_OFFBOARD_0;
 dm_item_t MavlinkMissionManager::_safepoint_dataman_id = DM_KEY_SAFE_POINTS_0;
 dm_item_t MavlinkMissionManager::_fence_dataman_id = DM_KEY_FENCE_POINTS_0;
@@ -1506,6 +1509,19 @@ MavlinkMissionManager::parse_mavlink_mission_item(const mavlink_mission_item_t *
 		case MAV_CMD_NAV_VTOL_TAKEOFF:
 		case MAV_CMD_NAV_VTOL_LAND:
 			mission_item->nav_cmd = (NAV_CMD)mavlink_mission_item->command;
+			mission_item->vtol_land_vertical = mavlink_mission_item->command == MAV_CMD_NAV_VTOL_LAND
+							   && fabsf(mavlink_mission_item->param1 - NAV_VTOL_LAND_OPTIONS_HOVER_DESCENT) < FLT_EPSILON;
+
+			if (mavlink_mission_item->command == MAV_CMD_NAV_VTOL_LAND
+			    && fabsf(mavlink_mission_item->param1 - VTOL_LAND_DIAGONAL) < FLT_EPSILON) {
+				if (!PX4_ISFINITE(mavlink_mission_item->z)) {
+					return MAV_MISSION_INVALID_PARAM7;
+				}
+
+				mission_item->vtol_land_vertical = true;
+				mission_item->vtol_land_diagonal = true;
+			}
+
 			mission_item->yaw = wrap_2pi(math::radians(mavlink_mission_item->param4));
 			break;
 
@@ -1803,6 +1819,11 @@ MavlinkMissionManager::format_mavlink_mission_item(const struct mission_item_s *
 
 		case MAV_CMD_NAV_VTOL_TAKEOFF:
 		case MAV_CMD_NAV_VTOL_LAND:
+			if (mission_item->nav_cmd == NAV_CMD_VTOL_LAND && mission_item->vtol_land_vertical) {
+				mavlink_mission_item->param1 = mission_item->vtol_land_diagonal ? VTOL_LAND_DIAGONAL :
+							       static_cast<float>(NAV_VTOL_LAND_OPTIONS_HOVER_DESCENT);
+			}
+
 			mavlink_mission_item->param4 = math::degrees(mission_item->yaw);
 			break;
 

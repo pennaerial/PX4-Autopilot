@@ -146,6 +146,21 @@ PARAM_DEFINE_FLOAT(MIS_YAW_ERR, 12.0f);
 PARAM_DEFINE_INT32(MIS_LND_ABRT_ALT, 30);
 
 /**
+ * VTOL diagonal approach floor above the landing point
+ *
+ * Only for Penn AiR VTOL Land with Param1 set to 3. After transition, aim at
+ * this height above the planned touchdown altitude while approaching the point.
+ * If already lower, hold the entry altitude. Finish horizontal corrections
+ * before starting the vertical landing. This is not terrain clearance.
+ *
+ * @unit m
+ * @min 1
+ * @decimal 1
+ * @group Mission
+ */
+PARAM_DEFINE_FLOAT(MIS_VT_LND_ALT, 10.f);
+
+/**
  * Timeout to allow the payload to execute the mission command
  *
  * Ensure:
