@@ -1,0 +1,67 @@
+name: Penn AiR checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository == 'pennaerial/PX4-Autopilot'
+    name: PX4 ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    container:
+      image: px4io/px4-dev:v1.16.0-rc1-258-g0369abd556
+    strategy:
+      fail-fast: false
+      matrix:
+        check:
+          - tests
+          - check_format
+          - check_newlines
+          - validate_module_configs
+          - shellcheck_all
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Configure Git in the build container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Test regression reporting
+        if: matrix.check == 'tests'
+        run: python3 Tools/ci/test_pennair_tests.py
+
+      - name: Collect GoogleTest reports
+        if: matrix.check == 'tests'
+        run: echo "GTEST_OUTPUT=xml:$GITHUB_WORKSPACE/build/px4_sitl_test/pennair-results/" >> "$GITHUB_ENV"
+
+      - name: Run ${{ matrix.check }}
+        if: matrix.check != 'check_format'
+        run: make ${{ matrix.check }}
+
+      - name: Check formatting of changed files
+        if: matrix.check == 'check_format'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --check "$BASE_SHA" HEAD
+          export LC_ALL=C
+          git diff --name-only --diff-filter=ACMR "$BASE_SHA" HEAD | sort > "$RUNNER_TEMP/changed"
+          Tools/astyle/files_to_check_code_style.sh | sort | comm -12 "$RUNNER_TEMP/changed" - |
+            while IFS= read -r file; do
+              Tools/astyle/fix_code_style.sh --quiet < "$file" > "$RUNNER_TEMP/formatted"
+              diff -u "$file" "$RUNNER_TEMP/formatted"
+            done
+
+      - name: Verify Penn AiR regression results
+        if: ${{ !cancelled() && matrix.check == 'tests' }}
+        run: python3 Tools/ci/check_pennair_tests.py build/px4_sitl_test/pennair-results
