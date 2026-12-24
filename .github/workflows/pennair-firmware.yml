@@ -1,0 +1,104 @@
+name: Penn AiR firmware
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    if: github.repository == 'pennaerial/PX4-Autopilot' && !github.event.deleted
+    name: Build ${{ matrix.board }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - board: px4/fmu-v6c
+            profile: pennair_advanced
+          - board: ark/fpv
+            profile: vtol
+    env:
+      BOARD: ${{ matrix.board }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container: ghcr.io/px4/px4-dev:v1.16.0-rc1-258-g0369abd556
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select firmware configuration
+        id: config
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          if ! test -f "boards/$BOARD/$PROFILE.px4board"; then
+            PROFILE=default
+          fi
+          test -f "boards/$BOARD/$PROFILE.px4board"
+          target="$(echo "$BOARD" | tr / _)_$PROFILE"
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+
+      - name: Build ${{ steps.config.outputs.target }}
+        env:
+          TARGET: ${{ steps.config.outputs.target }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          make "$TARGET"
+
+      - name: Verify and package firmware
+        shell: python3 {0}
+        env:
+          TARGET: ${{ steps.config.outputs.target }}
+        run: |
+          import base64
+          import hashlib
+          import json
+          import os
+          import zlib
+          from pathlib import Path
+
+          target = os.environ["TARGET"]
+          revision = os.environ["GITHUB_SHA"]
+          prototype = Path("boards") / os.environ["BOARD"] / "firmware.prototype"
+          board = json.loads(prototype.read_bytes())
+          package = (Path("build") / target / f"{target}.px4").read_bytes()
+          firmware = json.loads(package)
+          if firmware["magic"] != board["magic"] or firmware["board_id"] != board["board_id"]:
+              raise SystemExit(f"Package does not match {target} board ID {board['board_id']} or format")
+          if firmware["git_hash"] != revision:
+              raise SystemExit("Firmware revision differs from the checked-out commit")
+
+          image = zlib.decompress(base64.b64decode(firmware["image"], validate=True))
+          limit_bytes = board["image_maxsize"]
+          if firmware["image_maxsize"] != limit_bytes or not 0 < len(image) <= limit_bytes:
+              raise SystemExit(f"Invalid image or flash limit for {target} ({limit_bytes} bytes)")
+          if len(image) != firmware["image_size"]:
+              raise SystemExit("Decoded firmware size differs from package metadata")
+
+          output = Path("firmware-output") / target
+          output.mkdir(parents=True)
+          filename = f"{target}-{revision}.px4"
+          (output / filename).write_bytes(package)
+          digest = hashlib.sha256(package).hexdigest()
+          (output / "SHA256SUMS.txt").write_text(f"{digest}  {filename}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"### {target}\n", file=summary)
+              print(f"- Built commit `{revision}`", file=summary)
+              print(f"- Board ID {board['board_id']}", file=summary)
+              print(f"- Image uses {len(image):,} of {limit_bytes:,} bytes", file=summary)
+              print(f"- SHA-256 `{digest}`", file=summary)
+
+      - name: Upload verified package and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ steps.config.outputs.target }}-${{ github.event_name }}-${{ github.sha }}
+          path: firmware-output/${{ steps.config.outputs.target }}/
+          if-no-files-found: error
+          retention-days: 30
