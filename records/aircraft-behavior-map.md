@@ -1,7 +1,8 @@
 # Aircraft behavior map
 
 Use this page to trace an observed behavior to code and decide what evidence would resolve
-a question. The tailsitter paths below refer to `advanced/flight` at `6d104acb12`.
+a question. Baseline tailsitter paths refer to `advanced/flight` at `6d104acb12`.
+The settled VTOL Land section covers the approach added by PR #9.
 See the [modification inventory](px4-modifications.md) for branch comparisons and rationale.
 **Open checks are proposed experiments.** No entry here establishes flight readiness.
 
@@ -19,6 +20,31 @@ defaults to enabled. The mission plan alone cannot identify which controller ran
 | VTOL Land from forward flight | [Move to landing point](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/navigator/mission_base.cpp#L619-L704) → [back-transition trigger](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/navigator/mission_block.cpp#L319-L336) → hover → reposition → descent | With positive speed and deceleration, the trigger radius uses horizontal speed squared divided by twice `VT_B_DEC_MSS`. Compare trigger distance, handoff speed, horizontal error at descent start, hover duration and touchdown error. The trigger alone cannot establish a settled hover. |
 | Land already in hover | [Auto task](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp) → [trajectory smoother](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/lib/motion_planning/PositionSmoothing.cpp) → [multicopter land detector](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/land_detector/MulticopterLandDetector.cpp) | Compare commanded and measured vertical motion as XY lag grows. Check altitude lag separately. The [descent test](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/lib/motion_planning/PositionSmoothingTest.cpp#L111-L137) exercises the reference generator only. |
 | Abort or go-around | [Abort status](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/fw_mode_manager/FixedWingModeManager.cpp#L293-L315) → [Navigator handling](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/navigator/mission_base.cpp#L868-L910) | In simulation, compare automatic and operator requests before and during flare. During flare, the status gate still accepts operator aborts and inhibits automatic ones. Record the resulting mode, climb and loiter target. |
+
+### Settled VTOL Land approaches (Param1 2 or 3)
+
+For a simple `MAV_CMD_NAV_VTOL_LAND` item (85), inspect Param1 in the uploaded mission.
+[Mission transfer](../src/modules/mavlink/mavlink_mission.cpp) preserves options 2 and 3
+on readback. Options 0 and 1 follow the legacy path and option 1 reads back as 0.
+
+For options 2 and 3, trace [Navigator](../src/modules/navigator/mission_base.cpp) from
+multicopter entry to the correction waypoint and then to the original LAND item. Option 2
+holds entry altitude. Option 3 can descend toward a floor referenced to the planned
+touchdown altitude. The [settling gate](../src/modules/navigator/VtolLandSettling.hpp)
+requires overlapping position and velocity evidence during normal approach. At timeout,
+Navigator holds the aircraft's current altitude while it continues toward the pad. It
+starts LAND only with a fresh position inside the landing radius, skipping the speed
+and dwell requirements. [Multicopter landing control](../src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp)
+continues to correct drift toward the original pad coordinates during descent.
+
+Measure both multicopter-entry-to-LAND and entry-to-touchdown. Record horizontal error
+and speed at handoff, whether the settling gate or the position-only fallback completed, and touchdown error.
+For a timeout outside the radius, check the commanded altitude from timeout to handoff
+and verify LAND keeps the pad coordinates. Check that Hold/resume starts a fresh dwell.
+The [landing validation record](vtol-land-updated.md) distinguishes the current fallback
+from the earlier timeout tests. The [recorded Flight 198 route](vtol-land-updated.md#tailsitter)
+triggered a simulated geofence before the correction phase. The synthetic comparison route
+exercises the correction under different conditions.
 
 ### Open check for horizontal touchdown
 

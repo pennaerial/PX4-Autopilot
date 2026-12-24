@@ -182,7 +182,9 @@ struct mission_item_s {
 			 altitude_is_relative : 1,		/**< true if altitude is relative from start point	*/
 			 autocontinue : 1,			/**< true if next waypoint should follow after this one */
 			 vtol_back_transition : 1,		/**< part of the vtol back transition sequence */
-			 _padding0 : 4;				/**< padding remaining unused bits  */
+			 vtol_land_vertical : 1,		/**< settle over the VTOL landing point before descent */
+			 vtol_land_diagonal : 1,		/**< allow descent to the approach floor while moving to the point */
+			 _padding0 : 2;				/**< padding remaining unused bits  */
 	};
 
 	uint8_t _padding1[2];				/**< padding struct size to alignment boundary  */

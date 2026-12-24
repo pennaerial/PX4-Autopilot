@@ -146,6 +146,80 @@ PARAM_DEFINE_FLOAT(MIS_YAW_ERR, 12.0f);
 PARAM_DEFINE_INT32(MIS_LND_ABRT_ALT, 30);
 
 /**
+ * VTOL diagonal approach floor above the landing point
+ *
+ * Only for Penn AiR VTOL Land with Param1 set to 3. After transition, aim at
+ * this height above the planned touchdown altitude while approaching the point.
+ * If already lower, hold the entry altitude. This is referenced to the
+ * planned touchdown altitude and does not account for terrain.
+ *
+ * @unit m
+ * @min 1
+ * @decimal 1
+ * @group Mission
+ */
+PARAM_DEFINE_FLOAT(MIS_VT_LND_ALT, 10.f);
+
+/**
+ * VTOL Land settling radius
+ *
+ * Maximum horizontal distance from the planned touchdown point during the
+ * settling interval for VTOL Land Param1 2 and 3.
+ *
+ * @unit m
+ * @min 0.01
+ * @max 10
+ * @decimal 2
+ * @increment 0.01
+ * @group Mission
+ */
+PARAM_DEFINE_FLOAT(MIS_VT_LND_RAD, 1.f);
+
+/**
+ * Maximum horizontal speed during VTOL Land settling
+ *
+ * Applies only to VTOL Land Param1 2 and 3.
+ *
+ * @unit m/s
+ * @min 0.01
+ * @max 5
+ * @decimal 2
+ * @increment 0.01
+ * @group Mission
+ */
+PARAM_DEFINE_FLOAT(MIS_VT_LND_VEL, 0.5f);
+
+/**
+ * Continuous time inside the VTOL Land radius and speed limits
+ *
+ * Applies only to VTOL Land Param1 2 and 3.
+ *
+ * @unit s
+ * @min 0.01
+ * @max 10
+ * @decimal 2
+ * @increment 0.01
+ * @group Mission
+ */
+PARAM_DEFINE_FLOAT(MIS_VT_LND_T, 0.5f);
+
+/**
+ * Maximum VTOL Land approach and settling time after transition
+ *
+ * VTOL Land Param1 2 and 3 switch to a level approach at the current
+ * altitude when this time expires. Final descent begins inside the
+ * landing radius without checking horizontal speed or dwell.
+ *
+ * @unit s
+ * @min 1
+ * @max 120
+ * @decimal 1
+ * @increment 1
+ * @group Mission
+ */
+PARAM_DEFINE_FLOAT(MIS_VT_LND_TOUT, 30.f);
+
+/**
  * Timeout to allow the payload to execute the mission command
  *
  * Ensure:

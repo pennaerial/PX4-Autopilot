@@ -56,6 +56,7 @@
 #include <uORB/Publication.hpp>
 
 #include "mission_block.h"
+#include "VtolLandSettling.hpp"
 #include "navigation.h"
 
 using namespace time_literals;
@@ -91,6 +92,7 @@ protected:
 		WORK_ITEM_TYPE_ALIGN_HEADING,		/**< align for next waypoint */
 		WORK_ITEM_TYPE_TRANSITION_AFTER_TAKEOFF,
 		WORK_ITEM_TYPE_MOVE_TO_LAND_AFTER_TRANSITION,
+		WORK_ITEM_TYPE_VTOL_LAND_SETTLE,
 		WORK_ITEM_TYPE_PRECISION_LAND
 	} _work_item_type{WorkItemType::WORK_ITEM_TYPE_DEFAULT};	/**< current type of work to do (sub mission item) */
 
@@ -347,6 +349,9 @@ protected:
 	uORB::Publication<navigator_mission_item_s> _navigator_mission_item_pub{ORB_ID::navigator_mission_item}; /**< Navigator mission item publication*/
 	uORB::Publication<mission_s> _mission_pub{ORB_ID(mission)}; /**< Mission publication*/
 private:
+	bool activeItemComplete();
+	VtolLandSettling _vtol_land_settling;
+
 	/**
 	 * @brief Maximum number of jump mission items iterations
 	 *
@@ -486,6 +491,11 @@ private:
 
 	DEFINE_PARAMETERS_CUSTOM_PARENT(
 		ModuleParams,
+		(ParamFloat<px4::params::MIS_VT_LND_ALT>) _param_mis_vt_lnd_alt,
+		(ParamFloat<px4::params::MIS_VT_LND_RAD>) _param_mis_vt_lnd_rad,
+		(ParamFloat<px4::params::MIS_VT_LND_VEL>) _param_mis_vt_lnd_vel,
+		(ParamFloat<px4::params::MIS_VT_LND_T>) _param_mis_vt_lnd_t,
+		(ParamFloat<px4::params::MIS_VT_LND_TOUT>) _param_mis_vt_lnd_tout,
 		(ParamInt<px4::params::MIS_MNT_YAW_CTL>) _param_mis_mnt_yaw_ctl
 	)
 

@@ -88,6 +88,26 @@ verify that the required suites ran. The test target leaves flight control code 
   applies `MPC_Z_ERR_MAX` so falling behind in XY need not freeze descent. [Mission feasibility](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/navigator/MissionFeasibility/FeasibilityChecker.cpp)
   allows another takeoff after a valid landing. Neither change supplies runway touchdown detection.
 
+### VTOL Land options
+
+[PR #9](https://github.com/pennaerial/PX4-Autopilot/pull/9) adds two opt-in multicopter
+approaches to [simple VTOL Land items](../src/modules/mavlink/mavlink_mission.cpp).
+[Navigator](../src/modules/navigator/mission_base.cpp) holds multicopter entry altitude
+for Param1 2 and allows descent toward a touchdown-relative floor for Param1 3. The
+landing-specific radius, speed and dwell are independent of waypoint acceptance.
+The [settling gate](../src/modules/navigator/VtolLandSettling.hpp) measures only time
+supported by both sample streams. After timeout, the approach holds the current altitude
+until a fresh position is inside the landing radius. LAND keeps the original horizontal
+target during descent. Options 0 and 1 retain the legacy path and the new behavior begins
+after back-transition.
+
+The [landing record](vtol-land-updated.md) gives parameters and separates the current
+fallback tests from the earlier [wind, floor entry, and legacy simulation cases](vtol-land-review-results.csv).
+Native tests cover timing, estimator resets, level altitude capture, and position-only
+handoff after timeout. The Pixhawk Advanced and ARK VTOL packages built at
+[`7cc8f1d5a9`](https://github.com/pennaerial/PX4-Autopilot/commit/7cc8f1d5a988dc860650a9637b0c67c121c8c7c9)
+predate the level timeout fallback. Hardware testing remains open.
+
 ### Identification and hardware
 
 - **Hover data collection.** [MC AutoTune](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/mc_autotune_attitude_control/mc_autotune_attitude_control.cpp)
@@ -111,7 +131,6 @@ Check the linked revisions before attributing an experiment to either maintained
 | Source | Distinction |
 |---|---|
 | [PR #5](https://github.com/pennaerial/PX4-Autopilot/pull/5) · `codex/gps-runway-rotation` | Earlier runway and controller work is in the flight history through `32dd7484e1`. The proposal targets `pennair-main`. |
-| [PR #9](https://github.com/pennaerial/PX4-Autopilot/pull/9) · [`advanced/vtol-land-updated`](https://github.com/pennaerial/PX4-Autopilot/blob/7cc8f1d5a988dc860650a9637b0c67c121c8c7c9/records/vtol-land-updated.md) | Experimental level and floor-limited approaches finish vertically. The branch records a geofence interruption and lacks hardware validation. These options are absent from the reviewed flight tip. |
 | [`research/tailsitter-back-trim`](https://github.com/pennaerial/PX4-Autopilot/blob/ea959e5176151935f66ba7fcf11349dc7b75d835/src/lib/rate_control/BackTransition.hpp) · [`research/tailsitter-controls`](https://github.com/pennaerial/PX4-Autopilot/blob/c7ad7da2e00504a573479157c1a7c2d1d473bb2b/test/pennair/front-transition.md) | Research combines rate-aware back-transition (`VT_B_TR_EN`) with fixed-heading front transition (`VT_F_WIND_EN`). Its [checks](https://github.com/pennaerial/PX4-Autopilot/blob/c7ad7da2e00504a573479157c1a7c2d1d473bb2b/.github/workflows/pennair-tailsitter.yml) depend on branch-specific code. |
 | [`tailsitter-hover-gains`](https://github.com/pennaerial/PX4-Autopilot/compare/96e2f636609bff70247b79b21d371898b87cbd75...28bee802711c65b93fab80cc1cae78f55e513ce6) | Separate port of hover surface gains based on `96e2f63660`. Its [unit tests](https://github.com/pennaerial/PX4-Autopilot/blob/28bee802711c65b93fab80cc1cae78f55e513ce6/src/modules/fw_rate_control/TailsitterHoverGainsTest.cpp) cover that implementation. |
 | `main`, `px4-v1.18.0`, `release/1.17` | Upstream tracking or version baselines. The fork's `release/1.17` already includes the standard VTOL simulator change. Use the pinned comparison base above. |
