@@ -96,15 +96,17 @@ approaches to [simple VTOL Land items](../src/modules/mavlink/mavlink_mission.cp
 for Param1 2 and allows descent toward a touchdown-relative floor for Param1 3. The
 landing-specific radius, speed and dwell are independent of waypoint acceptance.
 The [settling gate](../src/modules/navigator/VtolLandSettling.hpp) measures only time
-supported by both sample streams. On timeout, the stage hands the original touchdown
-coordinates to standard LAND. Options 0 and 1 retain the legacy path and the new behavior
-begins after back-transition.
+supported by both sample streams. After timeout, the approach holds the current altitude
+until a fresh position is inside the landing radius. LAND keeps the original horizontal
+target during descent. Options 0 and 1 retain the legacy path and the new behavior begins
+after back-transition.
 
-The [landing record](vtol-land-updated.md) gives parameters, evidence and limitations.
-Native tests cover timing and estimator resets. The [simulation results](vtol-land-review-results.csv)
-cover timeout, Hold/resume, floor entry, wind and legacy cases. Pixhawk Advanced and ARK
-VTOL board packages were built and verified at [`7cc8f1d5a9`](https://github.com/pennaerial/PX4-Autopilot/commit/7cc8f1d5a988dc860650a9637b0c67c121c8c7c9).
-Hardware testing remains open.
+The [landing record](vtol-land-updated.md) gives parameters and separates the current
+fallback tests from the earlier [wind, floor entry, and legacy simulation cases](vtol-land-review-results.csv).
+Native tests cover timing, estimator resets, level altitude capture, and position-only
+handoff after timeout. The Pixhawk Advanced and ARK VTOL packages built at
+[`7cc8f1d5a9`](https://github.com/pennaerial/PX4-Autopilot/commit/7cc8f1d5a988dc860650a9637b0c67c121c8c7c9)
+predate the level timeout fallback. Hardware testing remains open.
 
 ### Identification and hardware
 

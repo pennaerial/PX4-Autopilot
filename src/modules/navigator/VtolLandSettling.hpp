@@ -49,7 +49,7 @@ public:
 		uint64_t timeout_us{30000000};
 	};
 
-	enum class Result { Waiting, Settled, TimedOut };
+	enum class Result { Waiting, Settled, LevelApproach, PadReachedAfterTimeout };
 
 	// Option 3 only. Both absolute altitudes use AMSL. Choose a single 3D target
 	// at MC entry so a late horizontal arrival cannot keep lowering the target.
@@ -58,8 +58,7 @@ public:
 	{
 		const float floor_alt = touchdown_alt + height;
 
-		if (!global.lat_lon_valid || !global.alt_valid || !global.timestamp_sample
-		    || global.timestamp_sample > now || now - global.timestamp_sample > 250000
+		if (!global.lat_lon_valid || !global.alt_valid || !freshSample(now, global.timestamp_sample)
 		    || !std::isfinite(entry_alt) || !std::isfinite(floor_alt) || height < 1.f
 		    || !std::isfinite(distance) || !(distance > radius) || floor_alt >= entry_alt) {
 			return entry_alt;
@@ -72,6 +71,8 @@ public:
 	{
 		_limits = limits;
 		_attempt_start = 0;
+		_timed_out = false;
+		_level_altitude_amsl_m = NAN;
 		resetEvidence();
 	}
 
@@ -81,42 +82,83 @@ public:
 		_last_velocity = 0;
 	}
 
+	bool timedOut() const { return _timed_out; }
+
+	float levelApproachAltitudeAmslM(uint64_t now, const vehicle_global_position_s &global,
+					 const vehicle_local_position_s &local)
+	{
+		if (!_timed_out) {
+			return NAN;
+		}
+
+		if (!std::isfinite(_level_altitude_amsl_m)) {
+			if (local.z_valid && local.z_global && freshSample(now, local.timestamp_sample)
+			    && std::isfinite(local.ref_alt) && std::isfinite(local.z)) {
+				_level_altitude_amsl_m = local.ref_alt - local.z;
+
+			} else if (global.alt_valid && freshSample(now, global.timestamp_sample)
+				   && std::isfinite(global.alt)) {
+				_level_altitude_amsl_m = global.alt;
+			}
+		}
+
+		return _level_altitude_amsl_m;
+	}
+
 	Result update(uint64_t now, const vehicle_global_position_s &global, const vehicle_local_position_s &local,
 		      float distance_m)
 	{
-		if (_attempt_start == 0 || now < _attempt_start) {
-			_attempt_start = now;
-			resetEvidence();
+		if (!_timed_out) {
+			if (_attempt_start == 0 || now < _attempt_start) {
+				_attempt_start = now;
+				resetEvidence();
+			}
+
+			if (settled(now, global, local, distance_m)) {
+				return Result::Settled;
+			}
+
+			if (now - _attempt_start < _limits.timeout_us) {
+				return Result::Waiting;
+			}
+
+			_timed_out = true;
 		}
 
-		if (settled(now, global, local, distance_m)) {
-			return Result::Settled;
-		}
-
-		return now - _attempt_start >= _limits.timeout_us ? Result::TimedOut : Result::Waiting;
+		return withinRadius(now, global, local, distance_m)
+		       ? Result::PadReachedAfterTimeout : Result::LevelApproach;
 	}
 
 private:
+	static constexpr uint64_t max_sample_gap_us = 250000;
+
+	static bool freshSample(uint64_t now, uint64_t sample)
+	{
+		return sample && sample <= now && now - sample <= max_sample_gap_us;
+	}
+
+	bool withinRadius(uint64_t now, const vehicle_global_position_s &global, const vehicle_local_position_s &local,
+			  float distance_m) const
+	{
+		return freshSample(now, global.timestamp_sample) && global.lat_lon_valid && local.xy_valid
+		       && distance_m >= 0.f && distance_m <= _limits.radius_m;
+	}
+
 	bool settled(uint64_t now, const vehicle_global_position_s &global, const vehicle_local_position_s &local,
 		     float distance_m)
 	{
-		constexpr uint64_t max_gap_us = 250000;
 		const uint64_t position = global.timestamp_sample;
 		const uint64_t velocity = local.timestamp_sample;
 
-		const auto fresh = [now](uint64_t t) { return t && t <= now && now - t <= max_gap_us; };
-
-		if (!fresh(position) || !fresh(velocity)
-		    || !global.lat_lon_valid || !global.alt_valid || !std::isfinite(global.alt)
-		    || !local.xy_valid || !local.v_xy_valid
-		    || !(distance_m >= 0.f && distance_m <= _limits.radius_m)
+		if (!withinRadius(now, global, local, distance_m) || !freshSample(now, velocity)
+		    || !global.alt_valid || !std::isfinite(global.alt) || !local.v_xy_valid
 		    || !(local.vx * local.vx + local.vy * local.vy <= _limits.speed_m_s * _limits.speed_m_s)) {
 			resetEvidence();
 			return false;
 		}
 
 		if (!_last_position || position < _last_position || velocity < _last_velocity
-		    || position - _last_position > max_gap_us || velocity - _last_velocity > max_gap_us
+		    || position - _last_position > max_sample_gap_us || velocity - _last_velocity > max_sample_gap_us
 		    || global.lat_lon_reset_counter != _position_reset || local.vxy_reset_counter != _velocity_reset) {
 			// Both streams must have qualifying evidence before the interval begins.
 			_since = position > velocity ? position : velocity;
@@ -138,6 +180,8 @@ private:
 
 	Limits _limits{};
 	uint64_t _attempt_start{0};
+	bool _timed_out{false};
+	float _level_altitude_amsl_m{NAN};
 	uint64_t _last_position{0};
 	uint64_t _last_velocity{0};
 	uint64_t _since{0};

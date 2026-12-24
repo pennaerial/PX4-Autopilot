@@ -21,6 +21,7 @@ parser.add_argument("case", choices=["calm", "headwind", "tailwind", "crosswind"
 parser.add_argument("option", type=int, choices=(2, 3))
 parser.add_argument("--timeout", type=float, default=30)
 parser.add_argument("--system-id", type=int, choices=range(1, 11), default=8)
+parser.add_argument("--seconds", type=int, default=200)
 args = parser.parse_args()
 
 sys.path.insert(0, str(args.controls.resolve()))
@@ -80,7 +81,7 @@ class WindCase(study.SiteFlight):
 
 study.SiteFlight = WindCase
 wind = {"calm": 0., "headwind": -1.5, "tailwind": 1.5, "crosswind": 1.5, "gust": 3.}[args.case]
-result = study.run(binary, route, export, checkout, out, "tmotor-loaded", wind, 200)
+result = study.run(binary, route, export, checkout, out, "tmotor-loaded", wind, args.seconds)
 ulog = ULog(str(out / "sitl.ulg"))
 sp = ulog.get_dataset("position_setpoint_triplet").data
 status = ulog.get_dataset("vehicle_status").data
@@ -99,17 +100,37 @@ summary = {"scenario": args.case, "option": args.option, "outcome": result["term
 if len(land):
     land = int(land[0])
     entry = int(entries[0])
-    approach = items["timestamp"][(items["nav_cmd"] == 16) & (items["timestamp"] >= entry - 200000)
-                                  & (items["timestamp"] < land)]
+    landing_altitudes = np.flatnonzero((sequences == len(result["mission"]) - 1)
+                                       & (items["nav_cmd"] == 16)
+                                       & (items["timestamp"] >= entry - 200000)
+                                       & (items["timestamp"] < land))
     lat = np.interp(land, position["timestamp"], position["lat"])
     lon = np.interp(land, position["timestamp"], position["lon"])
     p = landing["params"]
     radius = 111_195 * math.hypot(lat-p[4], (lon-p[5])*math.cos(math.radians(p[4])))
+    for i in np.flatnonzero((sp["current.type"] == 4) & (sp["timestamp"] >= land)):
+        distance = 111_195 * math.hypot(sp["current.lat"][i]-p[4],
+                                      (sp["current.lon"][i]-p[5])*math.cos(math.radians(p[4])))
+        assert distance < 0.1
     speed = math.hypot(*(np.interp(land, velocity["timestamp"], velocity[k]) for k in ("vx", "vy")))
     starts = [phase["seconds"] for phase in result["phases"] if phase["phase"] == "Approach and landing"]
     summary.update(mc_to_land_s=(land-entry)/1e6,
-                   correction_to_land_s=(land-int(approach[-1]))/1e6 if len(approach) else None,
+                   correction_to_land_s=(land-int(items["timestamp"][landing_altitudes[-1]]))/1e6
+                   if len(landing_altitudes) else None,
                    mc_to_touchdown_s=result["duration_s"]-starts[0] if summary["touchdown_error_m"] is not None else None,
                    handoff_error_m=radius, handoff_speed_m_s=speed)
+    summary["correction_setpoints"] = []
+    for i in landing_altitudes:
+        timestamp = items["timestamp"][i]
+        latitude = np.interp(timestamp, position["timestamp"], position["lat"])
+        longitude = np.interp(timestamp, position["timestamp"], position["lon"])
+        summary["correction_setpoints"].append({
+            "mc_elapsed_s": (int(timestamp) - entry) / 1e6,
+            "target_alt_m": float(items["altitude"][i]),
+            "estimated_alt_m": float(np.interp(timestamp, position["timestamp"], position["alt"])),
+            "estimated_pad_error_m": 111_195 * math.hypot(
+                latitude - p[4], (longitude - p[5]) * math.cos(math.radians(p[4])),
+            ),
+        })
 (out / "metrics.json").write_text(json.dumps(summary, indent=2) + "\n")
 print(json.dumps(summary))

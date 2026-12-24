@@ -169,7 +169,7 @@ TEST_F(VtolLandSettlingTest, ReversalOfEitherClockInvalidatesOverlap)
 	EXPECT_TRUE(sample(950000));
 }
 
-TEST_F(VtolLandSettlingTest, TimeoutEndsFailedAttemptRegardlessOfPositionOrSpeed)
+TEST_F(VtolLandSettlingTest, TimeoutContinuesLevelUntilInsideRadius)
 {
 	gate.start({1.f, 0.5f, 500000, 1000000});
 	EXPECT_FALSE(sample(100000, 2.f));
@@ -178,8 +178,22 @@ TEST_F(VtolLandSettlingTest, TimeoutEndsFailedAttemptRegardlessOfPositionOrSpeed
 	EXPECT_FALSE(sample(700000, 2.f));
 	EXPECT_FALSE(sample(900000, 2.f));
 	global.timestamp_sample = local.timestamp_sample = 1100000;
-	EXPECT_EQ(gate.update(1100000, global, local, 2.f), Result::TimedOut);
+	EXPECT_EQ(gate.update(1100000, global, local, 100.f), Result::LevelApproach);
+	EXPECT_TRUE(gate.timedOut());
+	global.timestamp_sample = 1400000;
+	EXPECT_EQ(gate.update(1400000, global, local, 1.01f), Result::LevelApproach);
+	EXPECT_EQ(gate.update(1700000, global, local, 0.5f), Result::LevelApproach);
+	global.timestamp_sample = 1700000;
+	global.lat_lon_valid = false;
+	EXPECT_EQ(gate.update(1700000, global, local, 0.5f), Result::LevelApproach);
+	global.lat_lon_valid = true;
+	local.v_xy_valid = false;
+	local.vx = 2.f;
+	EXPECT_EQ(gate.update(1700000, global, local, 1.f), Result::PadReachedAfterTimeout);
+}
 
+TEST_F(VtolLandSettlingTest, TimeoutOverPadDoesNotWaitForVelocityOrDwell)
+{
 	gate.start({1.f, 0.5f, 500000, 1000000});
 	local.vx = 0.7f;
 	EXPECT_FALSE(sample(2000000, 0.f));
@@ -192,7 +206,33 @@ TEST_F(VtolLandSettlingTest, TimeoutEndsFailedAttemptRegardlessOfPositionOrSpeed
 	EXPECT_FALSE(sample(2800000, 0.f));
 	local.vx = 0.7f;
 	global.timestamp_sample = local.timestamp_sample = 3000000;
-	EXPECT_EQ(gate.update(3000000, global, local, 0.f), Result::TimedOut);
+	EXPECT_EQ(gate.update(3000000, global, local, 0.f), Result::PadReachedAfterTimeout);
+}
+
+TEST_F(VtolLandSettlingTest, LevelApproachCapturesCurrentAltitudeOnce)
+{
+	gate.start({1.f, 0.5f, 500000, 1000000});
+	EXPECT_FALSE(sample(100000, 100.f));
+	global.timestamp_sample = local.timestamp_sample = 1100000;
+	EXPECT_EQ(gate.update(1100000, global, local, 100.f), Result::LevelApproach);
+	global.alt = 35.f;
+	local.z_valid = local.z_global = true;
+	local.ref_alt = 500.f;
+	local.z = -25.f;
+	EXPECT_FLOAT_EQ(gate.levelApproachAltitudeAmslM(1100000, global, local), 525.f);
+	local.z = -20.f;
+	local.timestamp_sample = 1200000;
+	EXPECT_FLOAT_EQ(gate.levelApproachAltitudeAmslM(1200000, global, local), 525.f);
+
+	gate.start({1.f, 0.5f, 500000, 1000000});
+	EXPECT_FALSE(gate.timedOut());
+	EXPECT_TRUE(std::isnan(gate.levelApproachAltitudeAmslM(1200000, global, local)));
+	EXPECT_FALSE(sample(1500000, 100.f));
+	EXPECT_EQ(gate.update(2500000, global, local, 100.f), Result::LevelApproach);
+	EXPECT_TRUE(std::isnan(gate.levelApproachAltitudeAmslM(2500000, global, local)));
+	global.timestamp_sample = 2500000;
+	global.alt = 521.f;
+	EXPECT_FLOAT_EQ(gate.levelApproachAltitudeAmslM(2500000, global, local), 521.f);
 }
 
 TEST_F(VtolLandSettlingTest, ResumingRequiresNewEvidenceAndUsesConfiguredLimits)

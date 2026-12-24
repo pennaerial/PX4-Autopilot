@@ -206,8 +206,9 @@ PARAM_DEFINE_FLOAT(MIS_VT_LND_T, 0.5f);
 /**
  * Maximum VTOL Land approach and settling time after transition
  *
- * VTOL Land Param1 2 and 3 hand off to standard landing at the planned
- * coordinates when this time expires, even if they have not settled.
+ * VTOL Land Param1 2 and 3 switch to a level approach at the current
+ * altitude when this time expires. Final descent begins inside the
+ * landing radius without checking horizontal speed or dwell.
  *
  * @unit s
  * @min 1

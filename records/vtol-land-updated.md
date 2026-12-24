@@ -24,7 +24,7 @@ Option 3 is a Penn AiR extension to [MAVLink VTOL Land](https://mavlink.io/en/me
 | `MIS_VT_LND_RAD` | 1 m | Horizontal distance to the target in options 2 and 3. Resolution is 0.01 m. |
 | `MIS_VT_LND_VEL` | 0.5 m/s | Maximum horizontal speed during settling in options 2 and 3. |
 | `MIS_VT_LND_T` | 0.5 s | Continuous time inside both limits in options 2 and 3. |
-| `MIS_VT_LND_TOUT` | 30 s | Time allowed for the multicopter approach and settling in options 2 and 3. |
+| `MIS_VT_LND_TOUT` | 30 s | Time until options 2 and 3 switch to a level approach with a position-only landing gate. |
 | `MIS_VT_LND_ALT` | 10 m | Approach floor above the planned touchdown altitude in option 3. |
 
 ## What changes in flight
@@ -37,13 +37,13 @@ PX4 smooths the motion toward that 3D target. Reaching the point early allows a 
 
 Options 2 and 3 hand off to LAND as soon as both limits have held for the configured dwell. The radius is independent of `NAV_ACC_RAD`. The overlap begins at the later of the first qualifying position and velocity timestamps and can advance only as far as the older of the latest samples. Stale, invalid or discontinuous data and estimator resets interrupt the dwell. Hold/resume reinitializes the correction and requires new settling evidence.
 
-If the time limit expires, Navigator warns the pilot and immediately hands off to standard LAND with the original touchdown coordinates, even if the aircraft is fast or outside the radius. LAND can descend while correcting horizontally. The timeout can shorten an unsuccessful hover but gives up the settling gate. The default is provisional. Measure the entire multicopter segment through touchdown to budget the descent as well as the approach. Normal pilot overrides and PX4 failsafes remain in effect.
+If the time limit expires outside the radius, Navigator warns the pilot and captures the current altitude. It continues toward the pad at that fixed altitude, including when option 3 was still descending. If a valid altitude is temporarily unavailable, Navigator withdraws the prior approach setpoint until it can capture a height. A fresh position inside the radius then starts LAND without the speed and dwell checks. If already inside at timeout, LAND can start immediately.
 
-Once the final landing starts, standard PX4 landing control tracks the same coordinates through touchdown. The settling check does not pause descent for later drift or guarantee a touchdown radius or attitude. Normal landing detection and disarm settings still apply. Options 0 and 1 use the existing mission path and ignore the new settling parameters.
+During final descent, standard PX4 LAND continues horizontal corrections toward the original pad center. The position gate decides when descent can begin. The controller can still move sideways during descent to counter drift. A fast crossing of the radius can start descent after timeout, and the aircraft can drift outside it before correcting. Measure time through touchdown when budgeting battery. Normal pilot overrides, failsafes, landing detection and disarm settings remain in effect. Options 0 and 1 keep the existing mission path.
 
 ## Board packages
 
-Both targets use the same Navigator code. Build from the Penn AiR flight source containing this change. The packages built from `aa04d7194a` predate the review changes described above.
+Both targets use the same Navigator code. Build from the Penn AiR flight source containing this change. Packages built from `aa04d7194a` and `7cc8f1d5a9` predate the level timeout fallback.
 
 | Flight controller | Build command | Board ID |
 | --- | --- | --- |
@@ -52,17 +52,42 @@ Both targets use the same Navigator code. Build from the Penn AiR flight source 
 
 Use the matching `.px4` file in QGC's custom firmware loader. Each board has its own bootloader ID and hardware configuration.
 
-## Review validation
+## Level timeout validation
+
+PX4 SITL built successfully and the settling, transition heading, and both runway test
+suites passed. The settling tests exercise a timeout at 100 m, a position-only handoff
+at the radius boundary, stale or invalid position, and a held altitude capture.
+
+| Scenario | Time from approach entry to LAND [s] | Time to contact [s] | Error at timeout [m] | Error at LAND [m] | Error at contact [m] |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SIH option 2, 100 m offset | 23.7 | 56.6 | 99.9 | 0.938 | 0.180 |
+| SIH option 3, 100 m offset | 23.4 | 54.3 | 97.6 | 0.976 | 0.610 |
+| SIH option 3, already over pad | 1.02 | 19.1 | 0.338 | 0.338 | 0.399 |
+| Zenith option 3, tailwind | 64.0 | 119 | 103 | 0.957 | 0.635 |
+| Zenith option 3, gusts | 59.1 | 114 | 87.6 | 0.995 | 0.662 |
+
+The two 100 m SIH runs used short timeouts. The Zenith runs used 30 s. In all four
+outside-radius runs, the logged approach altitude command was fixed after timeout until
+LAND within the 1 m radius. The logs retained the pad center as the target during
+descent. With the speed check omitted after timeout, the 100 m SIH runs entered LAND
+at about 2 m/s. All listed runs reached contact without a failsafe.
+
+The normal option 3 case used its floor and settled before timeout. Options 0 and 1
+still handed off near the legacy 10 m radius with the new parameters set to a 1 cm
+radius and a 1 s timeout. These simulations measure touchdown error for the modeled
+conditions. Aircraft validation remains open.
+
+## Validation of the earlier timeout at `7cc8f1d5a9`
 
 The [review results](vtol-land-review-results.csv) report multicopter entry to LAND, multicopter entry to touchdown, and time in the correction before handoff. The Hold/resume row reports the last correction and includes the pause in the entry-to-LAND and entry-to-touchdown times. Handoff error and speed use PX4's position and velocity estimates. Touchdown error uses simulated ground position. Neither harness supplied usable voltage and current data for an energy comparison.
 
-The reviewed revision (`bfe69bd313`) and this revision both built for `px4_sitl_default`. The Navigator unit suite exercises the full 500 ms overlap with both sensor orderings, repeated and invalid samples, reversed clocks, dropped samples, estimator resets, explicit limits, timeout inside and outside the radius, and a new attempt after a pause. The heading-settling and both runway-takeoff suites also passed.
+The reviewed revision (`bfe69bd313`) and the first timeout revision (`7cc8f1d5a9`) both built for `px4_sitl_default`. The Navigator unit suite exercised the full 500 ms overlap with both sensor orderings, repeated and invalid samples, reversed clocks, dropped samples, estimator resets, explicit limits, timeout inside and outside the radius, and a new attempt after a pause. The heading-settling and both runway-takeoff suites also passed.
 
 The [standard VTOL harness](../test/vtol_land_sitl.py) compares options 0 and 1 against the reviewed firmware, with additional runs applying a 1 cm pad radius and a 1 s timeout. Legacy handoffs still occurred at the roughly 10 m legacy acceptance radius. Their timings varied across runs. Options 2 and 3 normally waited for their independent limits. For the short, forced timeout while over the target, the speed limit was 0.01 m/s and the dwell was deliberately longer than the timeout. LAND started 0.037 m from the target at 0.031 m/s. For the run still outside the pad at timeout, LAND started 15.5 m away at 2.22 m/s. In both runs the original pad coordinates remained the LAND target.
 
 The [Zenith wind harness](../test/vtol_land_zenith_sitl.py) uses the existing loaded T-Motor model and translated Flight 198 route with a synthetic fence. Run it with the controls directory, PX4 SITL checkout, synthetic plan and parameter export, output directory, wind case and option number. Steady cases use 1.5 m/s along or across the route. The gust case uses repeated two-second crosswind pulses with a peak of 3 m/s and one second between pulses. These are scenario inputs. They do not establish an aircraft wind envelope. Runs end at simulated ground contact.
 
-The 30 s timeout is provisional. On the synthetic Zenith route it expired before settling in every wind case. The modeled back-transition left the aircraft about 140 m from the target. Option 2 reached ground contact about 113 s after multicopter entry and option 3 took about 85 s, despite both handing off to LAND at about 30 s. The wait limit does not limit total multicopter time or guarantee a touchdown radius. No board or physical-flight validation was performed for the review revision.
+On the synthetic Zenith route, the 30 s timeout expired before settling in every wind case. The modeled back-transition left the aircraft about 140 m from the target. Option 2 reached ground contact about 113 s after multicopter entry and option 3 took about 85 s, despite both handing off to LAND at about 30 s. These runs used the earlier unconditional timeout. Their times and handoff locations do not represent the level fallback.
 
 ## Validation of the initial implementation
 

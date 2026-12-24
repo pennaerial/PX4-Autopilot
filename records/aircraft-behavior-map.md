@@ -31,13 +31,18 @@ For options 2 and 3, trace [Navigator](../src/modules/navigator/mission_base.cpp
 multicopter entry to the correction waypoint and then to the original LAND item. Option 2
 holds entry altitude. Option 3 can descend toward a floor referenced to the planned
 touchdown altitude. The [settling gate](../src/modules/navigator/VtolLandSettling.hpp)
-requires overlapping position and velocity evidence. A timeout hands off to standard LAND
-at the original coordinates and can allow descent during horizontal correction.
+requires overlapping position and velocity evidence during normal approach. At timeout,
+Navigator holds the aircraft's current altitude while it continues toward the pad. It
+starts LAND only with a fresh position inside the landing radius, skipping the speed
+and dwell requirements. [Multicopter landing control](../src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp)
+continues to correct drift toward the original pad coordinates during descent.
 
 Measure both multicopter-entry-to-LAND and entry-to-touchdown. Record horizontal error
-and speed at handoff, whether the gate or timeout caused it, and touchdown error. Check
-that Hold/resume starts a fresh dwell. The [review cases and measured results](vtol-land-updated.md#review-validation)
-cover both timeout paths, the legacy options, and paired wind scenarios. The [recorded Flight 198 route](vtol-land-updated.md#tailsitter)
+and speed at handoff, whether the settling gate or the position-only fallback completed, and touchdown error.
+For a timeout outside the radius, check the commanded altitude from timeout to handoff
+and verify LAND keeps the pad coordinates. Check that Hold/resume starts a fresh dwell.
+The [landing validation record](vtol-land-updated.md) distinguishes the current fallback
+from the earlier timeout tests. The [recorded Flight 198 route](vtol-land-updated.md#tailsitter)
 triggered a simulated geofence before the correction phase. The synthetic comparison route
 exercises the correction under different conditions.
 

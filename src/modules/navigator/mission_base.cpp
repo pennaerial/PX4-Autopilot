@@ -621,16 +621,36 @@ bool MissionBase::activeItemComplete()
 	}
 
 	const auto &global = _global_pos_sub.get();
-	const float distance = get_distance_to_next_waypoint(global.lat, global.lon, _mission_item.lat, _mission_item.lon);
-	const auto result = _vtol_land_settling.update(hrt_absolute_time(), global, *_navigator->get_local_position(), distance);
+	const auto &local = *_navigator->get_local_position();
+	const hrt_abstime now = hrt_absolute_time();
+	const float horizontal_distance_m = get_distance_to_next_waypoint(global.lat, global.lon, _mission_item.lat,
+					    _mission_item.lon);
+	const bool was_timed_out = _vtol_land_settling.timedOut();
+	const auto result = _vtol_land_settling.update(now, global, local, horizontal_distance_m);
+	const bool just_timed_out = !was_timed_out && _vtol_land_settling.timedOut();
 
-	if (result == VtolLandSettling::Result::TimedOut) {
-		// Completing this intermediate item reloads VTOL Land at the original coordinates.
+	if (just_timed_out) {
 		events::send(events::ID("vtol_land_settling_timeout"), events::Log::Warning,
-			     "VTOL landing did not settle in time. Descending toward landing point");
+			     "VTOL landing settling timed out. Holding approach altitude until within landing radius");
 	}
 
-	return result != VtolLandSettling::Result::Waiting;
+	if (result == VtolLandSettling::Result::LevelApproach) {
+		auto &setpoint = _navigator->get_position_setpoint_triplet()->current;
+		const float level_altitude_amsl_m = _vtol_land_settling.levelApproachAltitudeAmslM(now, global, local);
+
+		if (PX4_ISFINITE(level_altitude_amsl_m) && (just_timed_out || !setpoint.valid)) {
+			_mission_item.altitude = level_altitude_amsl_m;
+			mission_item_to_position_setpoint(_mission_item, &setpoint);
+			publish_navigator_mission_item();
+			_navigator->set_position_setpoint_triplet_updated();
+
+		} else if (!PX4_ISFINITE(level_altitude_amsl_m) && setpoint.valid) {
+			_navigator->reset_position_setpoint(setpoint);
+			_navigator->set_position_setpoint_triplet_updated();
+		}
+	}
+
+	return result == VtolLandSettling::Result::Settled || result == VtolLandSettling::Result::PadReachedAfterTimeout;
 }
 
 void MissionBase::handleLanding(WorkItemType &new_work_item_type, mission_item_s next_mission_items[],

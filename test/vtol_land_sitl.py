@@ -61,7 +61,8 @@ def read_metrics(log_path, target, starts_in_mc, parameters=()):
     if not len(land_indices):
         return {**incomplete, "mc_elapsed_s": (log.last_timestamp - entry) / 1e6}
     land_index = land_indices[0]
-    assert distance(triplet["current.lat"][land_index], triplet["current.lon"][land_index], target) < 0.1
+    assert all(distance(triplet["current.lat"][i], triplet["current.lon"][i], target) < 0.1
+               for i in land_indices)
     land = int(triplet["timestamp"][land_index])
     correction = np.flatnonzero((item["sequence_current"] == landing_seq)
                                 & (item["nav_cmd"] == 16)
@@ -83,6 +84,13 @@ def read_metrics(log_path, target, starts_in_mc, parameters=()):
         "mc_to_touchdown_s": (touch - entry) / 1e6 if touch else None,
         "correction_to_land_s": (land - int(item["timestamp"][correction[-1]])) / 1e6 if len(correction) else 0.,
         "correction_target_alt_m": float(item["altitude"][correction[-1]]) if len(correction) else None,
+        "correction_setpoints": [
+            {"mc_elapsed_s": (int(item["timestamp"][i]) - entry) / 1e6,
+             "target_alt_m": float(item["altitude"][i]),
+             "estimated_alt_m": interpolate(item["timestamp"][i], global_pos, "alt"),
+             "estimated_pad_error_m": error(item["timestamp"][i], global_pos)}
+            for i in correction
+        ],
         "handoff_error_m": error(land, global_pos),
         "handoff_speed_m_s": speed,
         "touchdown_error_m": error(touch, truth) if touch else None,
