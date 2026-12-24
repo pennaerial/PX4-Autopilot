@@ -8,6 +8,18 @@ checkout folder name. Read every top-level `standards/*.md` in parallel, one rea
 Skip `standards/onboarding/`. Report the files read and explain any omissions before starting.
 Repeat these steps if the tree or standards leave context.
 
+## Firmware changes
+
+Before changing firmware, check the [modification inventory](records/px4-modifications.md)
+and [aircraft behavior map](records/aircraft-behavior-map.md) against the target revision.
+For meaningful changes, update the affected inventory entry and revise the map when the
+control path, tests or evidence change. Link the source and verification results, distinguish
+builds, unit tests, simulation and flight evidence, and flag stale claims or open checks.
+
+Follow the [PR documentation check](.github/PULL_REQUEST_TEMPLATE.md#penn-air-documentation)
+before opening a PR. If a record still applies, explain why to the reviewer. Leave the
+exception decision to them.
+
 ## Software changes
 
 These rules apply only to new and modified code in this repository, including firmware,
