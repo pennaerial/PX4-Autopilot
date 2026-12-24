@@ -4,8 +4,6 @@ on:
   pull_request:
     branches:
       - '**'
-    paths-ignore:
-      - 'docs/**'
 
 # If two events are triggered within a short time in the same PR, cancel the run of the oldest event
 concurrency:
@@ -14,6 +12,7 @@ concurrency:
 
 jobs:
   unit_tests:
+    name: PX4 EKF Change Indicator
     runs-on: ubuntu-latest
 
     container:

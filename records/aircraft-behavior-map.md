@@ -43,7 +43,7 @@ The last column gives the next observable check. Test results are listed separat
 |---|---|---|
 | Horizontal takeoff | [Stationary start](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/fw_mode_manager/runway_takeoff/VtolRunwayStart.hpp) → [runway state machine](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/fw_mode_manager/runway_takeoff/RunwayTakeoff.cpp) → [rotation](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/fw_mode_manager/runway_takeoff/RunwayTakeoffRotation.hpp) | Verify one-use qualification across arming. Compare forward and cross-runway motion, stale GPS and ramp timing. Confirm pitch demand and climbout separately. |
 | Steering and differential thrust | [Runway signal](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/msg/FixedWingRunwayControl.msg) → [takeoff heading demand](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/fw_att_control/FixedwingAttitudeControl.cpp#L270-L309) → [tailsitter torque routing](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/vtol_att_control/tailsitter.cpp#L455-L500) → [allocation](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/control_allocator/ControlAllocator.cpp) | Trace yaw error to torque and left/right motor output. Check the takeoff contribution clears at climbout. Confirm wheel direction independently during landing. |
-| Wheel feedback and frame conversion | [Wheel control](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/fw_att_control/FixedwingAttitudeControl.cpp#L385-L432) reads body Z. [Fixed-wing rates](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/fw_rate_control/FixedwingRateControl.cpp#L361-L370) map body rates to `(-Z, Y, X)` on a tailsitter. | Open check with `FW_W_EN` active. Apply isolated body X and Z rates in a test and compare wheel damping against airplane yaw. Check signs before attributing poor tracking to gains. |
+| Wheel feedback and frame conversion | [Wheel control](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/fw_att_control/FixedwingAttitudeControl.cpp#L385-L432) reads body Z. [Fixed-wing rates](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/fw_rate_control/FixedwingRateControl.cpp#L361-L370) map body rates to `(-Z, Y, X)` on a tailsitter. | [Host diagnostic](#tailsitter-frame-checks) found a wheel feedback axis mismatch. Review before changing gains. |
 | Vertical takeoff and pitch-over | [VTOL takeoff](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/navigator/vtol_takeoff.cpp) or [mission](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/navigator/mission.cpp) → [heading gate](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/navigator/TransitionHeadingSettling.hpp) → [tailsitter](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/vtol_att_control/tailsitter.cpp) | Compare rapid heading crossings, sustained alignment and estimator resets. Record `MIS_YAW_TMT` behavior and actual transition start. Exercise a direct pilot request separately. |
 | Hover stabilization | [Attitude](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/mc_att_control/mc_att_control_main.cpp) → [motor gains](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/lib/rate_control/HoverRollGains.hpp) and [surface gains](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/fw_rate_control/FixedwingRateControl.cpp) → allocation | Compare `hover_motor_gains`, `hover_surface_gains`, rate error, trim and saturation at hover entry and exit. Test inherited and explicit gains, integral reset and locked elevons. |
 | Cruise and pitch control | [Lateral and longitudinal controller](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/fw_lateral_longitudinal_control/FwLateralLongitudinalControl.cpp) → attitude and rate control | Check track versus airplane yaw in crosswind. Compare TECS and direct pitch commands with a nonzero offset. Confirm the offset is applied once. |
@@ -52,21 +52,65 @@ The last column gives the next observable check. Test results are listed separat
 | Repeat takeoff | [Feasibility checker](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/navigator/MissionFeasibility/FeasibilityChecker.cpp#L314-L360) → mission progression | Compare a second takeoff after a valid landing against a second takeoff without one. Check mission acceptance separately from actual landing completion. |
 | Hover collection | [Generator](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/mc_autotune_attitude_control/mc_autotune_attitude_control.cpp) → [applied reference](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/msg/HoverExcitation.msg) → [ULog topics](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/logger/logged_topics.cpp) | Join by run ID and sequence. Compare requested, limited and total rate setpoints, clipping, gaps and stop reason. A request acknowledgement alone cannot establish that excitation was applied. |
 
+### Tailsitter frame checks
+
+In forward flight, airplane roll is **−body Z**, pitch is **+body Y**, and yaw is **+body X**.
+The [controller tests](../src/modules/fw_att_control/TailsitterFrameTest.cpp) exercise
+the attitude and rate controllers through uORB messages. They check hover, a 45° transition,
+level flight north and east, a right bank, command signs, gyro feedback, torque and the
+conventional fixed-wing case. These checks run after a status update.
+
+Separate host diagnostics with the flight controller sources at `6d104acb12` flagged two cases.
+
+- **Wheel feedback.** With steering enabled, zero heading error, unit groundspeed scaling,
+  proportional gain 0.5 and integral and feedforward gains zero, isolated ±0.4 rad/s
+  inputs on body X or Y gave zero normalized wheel command. Body Z gave ∓0.20.
+  The wheel rate loop therefore responds to airplane roll in this test. Verify whether
+  this loop was active in the validated takeoff using the as-flown settings and logs.
+  Ground-roll heading hold is a separate path.
+- **First controller cycle.** With fixed-wing tailsitter status and level north attitude
+  published together to a new controller, the first forward vector was down in NED,
+  then north on the next sample. The [attitude controller](../src/modules/fw_att_control/FixedwingAttitudeControl.cpp)
+  reads the cached tailsitter flag before refreshing vehicle status. Check startup ordering
+  before attributing any flight effect to this observation.
+
+The separate diagnostics used GoogleTest 1.14 and cached SITL support libraries.
+The frame tests invoke controller cycles directly and cancel delayed callbacks.
+The test target alone uses `-fno-access-control` to inspect internal attitude and step
+controllers. The observations cover software signals only. Physical mounting, control
+surface direction and flight behavior require independent verification.
+
 ## Run the existing checks
+
+The [Penn AiR checks workflow](../.github/workflows/pennair-checks.yml) runs the full `make tests` suite
+once per PR update. It checks formatting on changed files so existing formatting issues
+elsewhere do not fail the PR. Newline checks, module validation and ShellCheck run
+separately. The workflow does not generate or upload coverage.
+
+The [regression summary](../Tools/ci/check_pennair_tests.py) reads GoogleTest XML from
+`build/px4_sitl_test/pennair-results/`. Every target branch requires PositionSmoothing.
+PRs into `advanced/flight` require all five suites below and the case
+`PositionSmoothingTest.landDescentProgressesWhileHorizontalReferenceIsFrozen`.
+Other targets require the additional suites when their test sources are present.
+Missing, unreadable or empty reports and failed or skipped cases fail the job.
+Run `python3 Tools/ci/test_pennair_tests.py` to test the checker separately.
 
 From the PX4 root on the reviewed flight source, use [PX4 unit test filtering](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/docs/en/test_and_ci/unit_tests.md#L165-L172).
 Run one command per affected component. Check that the named suite actually ran.
 
 | Command | Scope | Local host evidence |
 |---|---|---|
+| `make tests TESTFILTER=TailsitterFrame` | [Controller frame checks](#tailsitter-frame-checks) | 6 passed |
 | `make tests TESTFILTER=RunwayTakeoffRotation` | [Velocity projection and confirmation](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/fw_mode_manager/runway_takeoff/RunwayTakeoffRotationTest.cpp) | 17 passed |
 | `make tests TESTFILTER=VtolRunwayStart` | [Pre-arm qualification and resets](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/fw_mode_manager/runway_takeoff/VtolRunwayStartTest.cpp) | 18 passed |
 | `make tests TESTFILTER=TransitionHeadingSettling` | [Dwell, wrap and invalid samples](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/navigator/TransitionHeadingSettlingTest.cpp) | 3 passed |
 | `make tests TESTFILTER=PositionSmoothing` | [Trajectory progression](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/lib/motion_planning/PositionSmoothingTest.cpp) | 5 passed |
 
-The local results came from directly compiling these C++ sources with GoogleTest 1.14
-in WSL using an existing SITL board header. The source files matched `6d104acb12`.
-The table lists PX4's normal test entry points. The full PX4 test runner was not executed.
+In WSL, `make -j11 tests` passed all 151 CTest entries on
+[`advanced/flight` at `b8ee76a516`](https://github.com/pennaerial/PX4-Autopilot/commit/b8ee76a516b9324da5386feb2be91c90a851ea9c)
+with the local frame test and its CMake registration. The table reports the individual
+GoogleTest cases from that run. The checker also rejected a copy of the results missing
+the frame report. GitHub-hosted execution remains unverified.
 
 ### Simulation and field evidence
 
@@ -80,7 +124,7 @@ test/mavsdk_tests/mavsdk_test_runner.py test/mavsdk_tests/configs/sitl.json --sp
 The [test](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/test/mavsdk_tests/test_vtol_mission.cpp) loads a [generic VTOL mission](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/test/mavsdk_tests/vtol_mission.plan)
 and waits for disarm. A Penn AiR runway scenario still needs a suitable model, route,
 ground-contact behavior and explicit checks for the touchdown sequence above.
-This review did not run SITL or a physical flight.
+The host suite includes SITL component checks. The MAVSDK flight mission and a physical flight remain unverified.
 
 - **Local compilation.** Pixhawk Advanced and ARK VTOL packages passed size, board and
   revision checks at `00eef4271e`. [PR #10](https://github.com/pennaerial/PX4-Autopilot/pull/10) adds only instructions and CI to that
