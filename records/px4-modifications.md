@@ -38,6 +38,12 @@ explains when to update these records.
 
 ## Advanced Class flight changes
 
+The [tailsitter frame checks](aircraft-behavior-map.md#tailsitter-frame-checks) exercise
+the fixed-wing controllers on the host and record open wheel and startup findings.
+[CMake](../src/modules/fw_att_control/CMakeLists.txt) registers the frame suite only
+for host testing with fixed-wing rate control enabled. The [PR checks](aircraft-behavior-map.md#run-the-existing-checks)
+verify that the required suites ran. The test target leaves flight control code unchanged.
+
 ### Takeoff and guidance
 
 - **Runway entry and rotation.** The upstream airborne bypass can skip the runway roll
