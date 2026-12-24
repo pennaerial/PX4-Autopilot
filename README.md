@@ -29,6 +29,11 @@ Release notes and supporting information for PX4 releases can be found on the [D
 The [PX4 User Guide](https://docs.px4.io/main/en/) explains how to assemble [supported vehicles](https://docs.px4.io/main/en/airframes/airframe_reference.html) and fly drones with PX4. See the [forum and chat](https://docs.px4.io/main/en/#getting-help) if you need help!
 
 
+## Penn AiR firmware
+
+Use the [modification inventory](records/px4-modifications.md) to compare branches with upstream PX4.
+Use the [aircraft behavior map](records/aircraft-behavior-map.md) to trace a flight behavior to source code, tests and open checks.
+
 ## Changing Code and Contributing
 
 For Penn AiR Advanced Class firmware, open pull requests against `advanced/flight` in [pennaerial/PX4-Autopilot](https://github.com/pennaerial/PX4-Autopilot/tree/advanced/flight).

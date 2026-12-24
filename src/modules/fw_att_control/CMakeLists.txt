@@ -45,3 +45,11 @@ px4_add_module(
 	DEPENDS
 		px4_work_queue
 	)
+
+if(BUILD_TESTING AND CONFIG_MODULES_FW_RATE_CONTROL)
+	px4_add_functional_gtest(
+		SRC TailsitterFrameTest.cpp
+		COMPILE_FLAGS -fno-access-control
+		LINKLIBS modules__fw_att_control modules__fw_rate_control
+	)
+endif()
