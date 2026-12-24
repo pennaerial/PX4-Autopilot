@@ -267,8 +267,8 @@ hover_id::TimedProfile McAutotuneAttitudeControl::recordingSettings() const
 	return {_record_mode == 1 ? _param_mc_at_sysid_amp.get() : _param_mc_at_sw_amp.get(),
 		_param_mc_at_sw_f0.get(), _param_mc_at_sw_f1.get(),
 		_param_mc_at_sw_time.get(), _param_mc_at_sw_axes.get(), _record_mode,
-		{_param_mc_at_sw_r_amp.get(), _param_mc_at_sw_p_amp.get(), _param_mc_at_sw_y_amp.get()},
-		_record_mode == 2 ? _param_mc_at_sw_type.get() : 0};
+	{_param_mc_at_sw_r_amp.get(), _param_mc_at_sw_p_amp.get(), _param_mc_at_sw_y_amp.get()},
+	_record_mode == 2 ? _param_mc_at_sw_type.get() : 0};
 }
 
 void McAutotuneAttitudeControl::tagRecording(hover_id::Status &status) const
@@ -299,7 +299,7 @@ bool McAutotuneAttitudeControl::stockControllerAvailable()
 bool McAutotuneAttitudeControl::hoverGainsReady(bool first)
 {
 	// Bind the run to the resolved coefficients, including the airspeed scale.
-	const auto refresh = [first](uORB::Subscription &sub, hover_rate_gains_s &bound) {
+	const auto refresh = [first](uORB::Subscription & sub, hover_rate_gains_s & bound) {
 		if (first) {
 			return sub.copy(&bound);
 		}
@@ -308,8 +308,8 @@ bool McAutotuneAttitudeControl::hoverGainsReady(bool first)
 
 		if (sub.update(&sample)) {
 			if (sample.explicit_axes != bound.explicit_axes
-			    || memcmp(sample.p, bound.p, sizeof(sample.p)) || memcmp(sample.i, bound.i, sizeof(sample.i))
-			    || memcmp(sample.d, bound.d, sizeof(sample.d)) || memcmp(sample.ff, bound.ff, sizeof(sample.ff))) {
+			    || memcmp(sample.p, bound.p, sizeof(sample.p)) != 0 || memcmp(sample.i, bound.i, sizeof(sample.i)) != 0
+			    || memcmp(sample.d, bound.d, sizeof(sample.d)) != 0 || memcmp(sample.ff, bound.ff, sizeof(sample.ff)) != 0) {
 				return false;
 			}
 
@@ -366,7 +366,7 @@ void McAutotuneAttitudeControl::handleSweepSwitch()
 	if (!_sweep_rc_sub.copy(&rc) || !_vehicle_status_sub.copy(&vehicle) || !_land_sub.copy(&land)
 	    || !_manual_control_setpoint_sub.copy(&pilot) || land.landed || _param_mc_at_apply.get() != 0
 	    || !hover_id::dedicatedChannel(rc, channel, _param_flight_mode_channel.get(), _param_failsafe_channel.get(),
-					  hrt_absolute_time())
+					   hrt_absolute_time())
 	    || !hover_id::fresh(land.timestamp, hrt_absolute_time(), 1500_ms)
 	    || !hover_id::inHover(vehicle, vehicle.nav_state, hrt_absolute_time())
 	    || !hover_id::pilotCentered(pilot, hrt_absolute_time())) {
@@ -449,11 +449,17 @@ void McAutotuneAttitudeControl::finishRecording(hrt_abstime now, uint8_t reason)
 
 			switch (reason) {
 			case Status::STOP_CONFIG: cause = "check settings and gains"; break;
+
 			case Status::STOP_PILOT: cause = "pilot input or RC lost"; break;
+
 			case Status::STOP_FLIGHT_STATE: cause = "flight state"; break;
+
 			case Status::STOP_STALE: cause = "stale control data"; break;
+
 			case Status::STOP_LIMIT: cause = "rate limit"; break;
+
 			case Status::STOP_TIMEOUT: cause = "timeout"; break;
+
 			case Status::STOP_CANCEL: cause = "cancel requested"; break;
 			}
 
@@ -500,7 +506,7 @@ void McAutotuneAttitudeControl::handleRecording(hrt_abstime now)
 
 		if (!_sweep_rc_sub.copy(&rc) || rc.input_source != _run_source || rc.channel_count != _run_channels
 		    || !hover_id::dedicatedChannel(rc, _run_channel, _param_flight_mode_channel.get(), _param_failsafe_channel.get(),
-						  hrt_absolute_time())
+						   hrt_absolute_time())
 		    || rc.timestamp < _last_rc_frame || rc.timestamp - _last_rc_frame > 250_ms) {
 			return abort_run(Status::STOP_PILOT);
 		}
