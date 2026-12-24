@@ -51,6 +51,7 @@ VtolTakeoff::VtolTakeoff(Navigator *navigator) :
 void
 VtolTakeoff::on_activation()
 {
+	reset_mission_item_reached();
 	if (hrt_elapsed_time(&_navigator->get_global_position()->timestamp) < 1_s) {
 		set_takeoff_position();
 		_takeoff_state = vtol_takeoff_state::TAKEOFF_HOVER;
@@ -62,6 +63,7 @@ VtolTakeoff::on_activation()
 void
 VtolTakeoff::on_active()
 {
+	_align_for_front_transition = _takeoff_state == vtol_takeoff_state::ALIGN_HEADING;
 	if (is_mission_item_reached_or_completed()) {
 		reset_mission_item_reached();
 

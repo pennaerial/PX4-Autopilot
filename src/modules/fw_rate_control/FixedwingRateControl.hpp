@@ -62,6 +62,7 @@
 #include <uORB/topics/parameter_update.h>
 #include <uORB/topics/rate_ctrl_status.h>
 #include <uORB/topics/vehicle_angular_velocity.h>
+#include <uORB/topics/vehicle_attitude.h>
 #include <uORB/topics/vehicle_control_mode.h>
 #include <uORB/topics/vehicle_land_detected.h>
 #include <uORB/topics/vehicle_rates_setpoint.h>
@@ -108,6 +109,9 @@ private:
 	uORB::Subscription _vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
 	uORB::Subscription _vehicle_status_sub{ORB_ID(vehicle_status)};
 	uORB::Subscription _vehicle_rates_sub{ORB_ID(vehicle_angular_velocity)};
+	uORB::Subscription _vehicle_attitude_sub{ORB_ID(vehicle_attitude)};
+
+	float _tailsitter_trim_scale{1.f}; ///< fixed-wing trim fade for tailsitters: 0 nose vertical (hover), 1 nose horizontal
 
 	uORB::SubscriptionMultiArray<control_allocator_status_s, 2> _control_allocator_status_subs{ORB_ID::control_allocator_status};
 
@@ -134,6 +138,13 @@ private:
 
 	float _airspeed_scaling{1.0f};
 
+	struct {
+		float output{0.f};       ///< Normalized pitch command after airspeed scaling
+		float signed_time{0.f};  ///< Continuous same-sign error, seconds, before integration starts
+		bool active{false};
+	} _back_pitch_integral;
+	float _surface_pitch_unallocated{0.f};
+
 	bool _landed{true};
 
 	float _battery_scale{1.0f};
@@ -153,6 +164,9 @@ private:
 
 	param_t _handle_param_vt_fw_difthr_en{PARAM_INVALID};
 	int32_t _param_vt_fw_difthr_en{0};
+
+	param_t _handle_param_vt_b_stall_scl{PARAM_INVALID};
+	int32_t _param_vt_b_stall_scl{0};
 
 	DEFINE_PARAMETERS(
 		(ParamFloat<px4::params::FW_ACRO_X_MAX>) _param_fw_acro_x_max,
@@ -187,6 +201,17 @@ private:
 		(ParamFloat<px4::params::FW_PR_P>) _param_fw_pr_p,
 		(ParamFloat<px4::params::FW_PR_D>) _param_fw_pr_d,
 
+		(ParamFloat<px4::params::FW_HOV_P_P>) _param_fw_hov_p_p,
+		(ParamFloat<px4::params::FW_BTRANS_P_P>) _param_fw_btrans_p_p,
+		(ParamFloat<px4::params::FW_BTRANS_P_I>) _param_fw_btrans_p_i,
+		(ParamFloat<px4::params::FW_BTRANS_P_IMAX>) _param_fw_btrans_p_imax,
+		(ParamFloat<px4::params::FW_BTRANS_P_D>) _param_fw_btrans_p_d,
+		(ParamFloat<px4::params::FW_HOV_P_D>) _param_fw_hov_p_d,
+		(ParamFloat<px4::params::FW_HOV_P_FF>) _param_fw_hov_p_ff,
+		(ParamFloat<px4::params::FW_HOV_Y_P>) _param_fw_hov_y_p,
+		(ParamFloat<px4::params::FW_HOV_Y_D>) _param_fw_hov_y_d,
+		(ParamFloat<px4::params::FW_HOV_Y_FF>) _param_fw_hov_y_ff,
+
 		(ParamFloat<px4::params::FW_RLL_TO_YAW_FF>) _param_fw_rll_to_yaw_ff,
 		(ParamFloat<px4::params::FW_RR_FF>) _param_fw_rr_ff,
 		(ParamFloat<px4::params::FW_RR_I>) _param_fw_rr_i,
@@ -208,6 +233,9 @@ private:
 	)
 
 	RateControl _rate_control; ///< class for rate control calculations
+
+	void updateRateGains(bool back_transition);
+	float updateBackPitchIntegral(float error, float pitch_command, float dt);
 
 	void updateActuatorControlsStatus(float dt);
 

@@ -334,11 +334,17 @@ bool FeasibilityChecker::checkTakeoff(mission_item_s &mission_item)
 		}
 
 
-		if (_found_item_with_position) {
+		if (_found_item_with_position && !_landing_valid) {
 			mavlink_log_critical(_mavlink_log_pub, "Mission rejected: takeoff not first waypoint item\t");
 			events::send(events::ID("navigator_mis_takeoff_not_first"), {events::Log::Error, events::LogInternal::Info},
 				     "Mission rejected: takeoff is not the first waypoint item");
 			return false;
+		}
+
+		// A takeoff after a valid landing starts a new flight segment; reset so
+		// waypoints in the new segment are checked independently.
+		if (_found_item_with_position && _landing_valid) {
+			_found_item_with_position = false;
 		}
 	}
 

@@ -49,6 +49,7 @@ FixedwingRateControl::FixedwingRateControl(bool vtol) :
 	_loop_perf(perf_alloc(PC_ELAPSED, MODULE_NAME": cycle"))
 {
 	_handle_param_vt_fw_difthr_en = param_find("VT_FW_DIFTHR_EN");
+	_handle_param_vt_b_stall_scl = param_find("VT_B_STALL_SCL");
 
 	/* fetch initial parameter values */
 	parameters_update();
@@ -75,17 +76,15 @@ FixedwingRateControl::init()
 int
 FixedwingRateControl::parameters_update()
 {
-	const Vector3f rate_p = Vector3f(_param_fw_rr_p.get(), _param_fw_pr_p.get(), _param_fw_yr_p.get());
-	const Vector3f rate_i = Vector3f(_param_fw_rr_i.get(), _param_fw_pr_i.get(), _param_fw_yr_i.get());
-	const Vector3f rate_d = Vector3f(_param_fw_rr_d.get(), _param_fw_pr_d.get(), _param_fw_yr_d.get());
-
-	_rate_control.setPidGains(rate_p, rate_i, rate_d);
-
 	_rate_control.setIntegratorLimit(
 		Vector3f(_param_fw_rr_imax.get(), _param_fw_pr_imax.get(), _param_fw_yr_imax.get()));
 
 	if (_handle_param_vt_fw_difthr_en != PARAM_INVALID) {
 		param_get(_handle_param_vt_fw_difthr_en, &_param_vt_fw_difthr_en);
+	}
+
+	if (_handle_param_vt_b_stall_scl != PARAM_INVALID) {
+		param_get(_handle_param_vt_b_stall_scl, &_param_vt_b_stall_scl);
 	}
 
 
@@ -150,6 +149,72 @@ FixedwingRateControl::vehicle_land_detected_poll()
 	}
 }
 
+float FixedwingRateControl::updateBackPitchIntegral(float error, float pitch_command, float dt)
+{
+	const float limit = _param_fw_btrans_p_imax.get();
+	const float gain = _param_fw_btrans_p_i.get();
+
+	if (!(gain > 0.f && limit > 0.f) || !PX4_ISFINITE(error) || !PX4_ISFINITE(pitch_command)) {
+		_back_pitch_integral = {};
+		return 0.f;
+	}
+
+	if (!_back_pitch_integral.active) {
+		// Reject alternating entry errors. Start at zero after one second of persistent rate error.
+		float &dwell = _back_pitch_integral.signed_time;
+		if (error > 0.f) {
+			dwell = math::max(dwell, 0.f) + dt;
+
+		} else if (error < 0.f) {
+			dwell = math::min(dwell, 0.f) - dt;
+
+		} else {
+			dwell = 0.f;
+		}
+		_back_pitch_integral.active = fabsf(dwell) >= 1.f;
+		return 0.f;
+	}
+
+	float &output = _back_pitch_integral.output;
+	output = math::constrain(output, -limit, limit);
+	const float command = pitch_command + output;
+	float increment = gain * error * dt * _airspeed_scaling * _airspeed_scaling;
+
+	// Respect the controller's remaining pitch margin and the surface allocator's directional limits.
+	const float lower = _surface_pitch_unallocated < -FLT_EPSILON ? 0.f : math::min(-1.f - command, 0.f);
+	const float upper = _surface_pitch_unallocated > FLT_EPSILON ? 0.f : math::max(1.f - command, 0.f);
+	increment = math::constrain(increment, lower, upper);
+	output = math::constrain(output + increment, -limit, limit);
+	return output;
+}
+
+void FixedwingRateControl::updateRateGains(bool back_transition)
+{
+	const bool hover = _vehicle_status.is_vtol_tailsitter && !_vehicle_status.in_transition_mode
+			   && _vehicle_status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING;
+
+	// The rate controller operates in airplane axes: FW roll controls hover yaw, FW pitch controls hover pitch.
+	const auto select_gain = [hover](float fw_gain, float hover_gain) {
+		return hover && hover_gain >= 0.f ? hover_gain : fw_gain;
+	};
+
+	const float pitch_p = back_transition && _param_fw_btrans_p_p.get() >= 0.f
+			      ? _param_fw_btrans_p_p.get() : select_gain(_param_fw_pr_p.get(), _param_fw_hov_p_p.get());
+	const Vector3f rate_p(select_gain(_param_fw_rr_p.get(), _param_fw_hov_y_p.get()),
+			       pitch_p,
+			       _param_fw_yr_p.get());
+	const Vector3f rate_d(select_gain(_param_fw_rr_d.get(), _param_fw_hov_y_d.get()),
+			       back_transition && _param_fw_btrans_p_d.get() >= 0.f ? _param_fw_btrans_p_d.get() :
+			       select_gain(_param_fw_pr_d.get(), _param_fw_hov_p_d.get()),
+			       _param_fw_yr_d.get());
+	const Vector3f rate_ff(select_gain(_param_fw_rr_ff.get(), _param_fw_hov_y_ff.get()),
+			       select_gain(_param_fw_pr_ff.get(), _param_fw_hov_p_ff.get()),
+			       _param_fw_yr_ff.get());
+	const Vector3f rate_i(_param_fw_rr_i.get(), _param_fw_pr_i.get(), _param_fw_yr_i.get());
+	_rate_control.setPidGains(rate_p, rate_i, rate_d);
+	_rate_control.setFeedForwardGain(rate_ff / _airspeed_scaling);
+}
+
 float FixedwingRateControl::get_airspeed_and_update_scaling()
 {
 	_airspeed_validated_sub.update();
@@ -169,6 +234,14 @@ float FixedwingRateControl::get_airspeed_and_update_scaling()
 		// than the stall airspeed
 		if (_vehicle_status.is_vtol && _vehicle_status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING
 		    && !_vehicle_status.in_transition_mode) {
+			airspeed = _param_fw_airspd_stall.get();
+		}
+
+		// Tailsitter back-transition: the vehicle is slowing towards hover and the control surfaces have to
+		// rotate it against a still-flying wing, so use the same low-speed assumption as in hover
+		// (stronger surface gains) instead of the trim airspeed.
+		if (_param_vt_b_stall_scl && _vehicle_status.is_vtol_tailsitter && _vehicle_status.in_transition_mode
+		    && !_vehicle_status.in_transition_to_fw) {
 			airspeed = _param_fw_airspd_stall.get();
 		}
 	}
@@ -260,11 +333,17 @@ void FixedwingRateControl::Run()
 		_in_fw_or_transition_wo_tailsitter_transition =  is_fixed_wing || is_in_transition_except_tailsitter;
 
 		_vehicle_control_mode_sub.update(&_vcontrol_mode);
+		const bool back_transition = _vehicle_status.is_vtol_tailsitter && _vehicle_status.in_transition_mode
+					     && !_vehicle_status.in_transition_to_fw;
 
 		vehicle_land_detected_poll();
 
 		vehicle_manual_poll();
 		vehicle_land_detected_poll();
+
+		if (!back_transition || !_vcontrol_mode.flag_control_rates_enabled || _landed) {
+			_back_pitch_integral = {};
+		}
 
 		/* if we are in rotary wing mode, do nothing */
 		if (_vehicle_status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING && !_vehicle_status.is_vtol) {
@@ -316,6 +395,8 @@ void FixedwingRateControl::Run()
 
 			// Set saturation flags for control surface controlled axes
 			if (_control_allocator_status_subs[_vehicle_status.is_vtol ? 1 : 0].update(&control_allocator_status)) {
+				_surface_pitch_unallocated = control_allocator_status.unallocated_torque[1];
+
 				for (size_t i = 0; i < 3; i++) {
 					if (!diffthr_enabled(i)) {
 						_rate_control.setPositiveSaturationFlag(i, control_allocator_status.unallocated_torque[i] > FLT_EPSILON);
@@ -348,6 +429,25 @@ void FixedwingRateControl::Run()
 						       _param_fw_dtrim_y_vmax.get());
 			}
 
+			// Tailsitter: the fixed-wing trims are for wing-borne flight. In hover the surfaces are driven from
+			// MC rate setpoints without an integrator, so a trim offset would turn into a steady attitude error.
+			// Fade the trims with attitude outside fixed-wing mode: full with the nose horizontal, zero with it
+			// vertical, so they change smoothly through the transitions instead of stepping at a mode switch.
+			if (_vehicle_status.is_vtol_tailsitter) {
+				vehicle_attitude_s att;
+
+				if (_vehicle_attitude_sub.update(&att)) {
+					// attitude is in the hover frame: tilt 0 = nose up (hover), 90 deg = nose horizontal
+					const float cos_tilt = math::constrain(att.q[0] * att.q[0] - att.q[1] * att.q[1]
+									       - att.q[2] * att.q[2] + att.q[3] * att.q[3], -1.f, 1.f);
+					_tailsitter_trim_scale = sinf(math::min(acosf(cos_tilt), M_PI_2_F));
+				}
+
+				if (_vehicle_status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING) {
+					trim *= _tailsitter_trim_scale;
+				}
+			}
+
 			if (_vcontrol_mode.flag_control_rates_enabled) {
 				_rates_sp_sub.update(&_rates_sp);
 
@@ -358,15 +458,23 @@ void FixedwingRateControl::Run()
 					body_rates_setpoint = Vector3f(-_rates_sp.yaw, _rates_sp.pitch, _rates_sp.roll);
 				}
 
-				const Vector3f gain_ff(_param_fw_rr_ff.get(), _param_fw_pr_ff.get(), _param_fw_yr_ff.get());
-				const Vector3f scaled_gain_ff = gain_ff / _airspeed_scaling;
-				_rate_control.setFeedForwardGain(scaled_gain_ff);
+				updateRateGains(back_transition);
 
 				// Run attitude RATE controllers which need the desired attitudes from above, add trim.
 				const Vector3f angular_acceleration_setpoint = _rate_control.update(rates, body_rates_setpoint, angular_accel, dt,
 						_landed);
 
 				Vector3f control_u = angular_acceleration_setpoint * _airspeed_scaling * _airspeed_scaling;
+
+				if (back_transition && !_landed) {
+					if (_rates_sp.reset_integral || !control_u.isAllFinite()) {
+						_back_pitch_integral = {};
+
+					} else {
+						control_u(1) += updateBackPitchIntegral(body_rates_setpoint(1) - rates(1),
+								control_u(1) + trim(1), dt);
+					}
+				}
 
 				// Special case yaw in Acro: if the parameter FW_ACRO_YAW_EN is not set then don't rate-control yaw
 				if (!_vcontrol_mode.flag_control_attitude_enabled && _vcontrol_mode.flag_control_manual_enabled
@@ -404,6 +512,10 @@ void FixedwingRateControl::Run()
 			// publish rate controller status
 			rate_ctrl_status_s rate_ctrl_status{};
 			_rate_control.getRateControlStatus(rate_ctrl_status);
+			if (back_transition) {
+				rate_ctrl_status.pitchspeed_integ = _back_pitch_integral.output;
+			}
+
 			rate_ctrl_status.timestamp = hrt_absolute_time();
 
 			_rate_ctrl_status_pub.publish(rate_ctrl_status);

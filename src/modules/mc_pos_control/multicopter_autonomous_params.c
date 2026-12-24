@@ -133,6 +133,21 @@ PARAM_DEFINE_FLOAT(MPC_XY_TRAJ_P, 0.5f);
 PARAM_DEFINE_FLOAT(MPC_XY_ERR_MAX, 2.f);
 
 /**
+ * Maximum vertical error allowed by the trajectory generator
+ *
+ * Slow vertical trajectory progression when the altitude target leads the vehicle.
+ * Zero disables vertical time stretching.
+ *
+ * @unit m
+ * @min 0
+ * @max 10
+ * @decimal 1
+ * @increment 0.1
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_FLOAT(MPC_Z_ERR_MAX, 1.0f);
+
+/**
  * Maximum yaw rate in autonomous modes
  *
  * Limits the rate of change of the yaw setpoint to avoid large

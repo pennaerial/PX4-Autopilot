@@ -41,8 +41,11 @@
 
 #include "tailsitter.h"
 #include "vtol_att_control_main.h"
+#include <lib/geo/geo.h>
 
 using namespace matrix;
+
+const Quatf Tailsitter::_q_fw_to_mc{Eulerf{0.f, M_PI_2_F, 0.f}};
 
 Tailsitter::Tailsitter(VtolAttitudeControl *attc) :
 	VtolType(attc)
@@ -54,6 +57,48 @@ Tailsitter::parameters_update()
 {
 	VtolType::updateParams();
 
+}
+
+Eulerf Tailsitter::getFixedWingAttitudeEuler() const
+{
+	// Tailsitter attitude is estimated in MC frame; rotate it to FW frame before checking FW limits.
+	return Eulerf(Quatf(_v_att->q) * _q_fw_to_mc);
+}
+
+bool Tailsitter::isPitchExceeded()
+{
+	if (_common_vtol_mode != mode::FIXED_WING) {
+		return false;
+	}
+
+	// fixed-wing maximum pitch angle
+	if (_param_vt_fw_qc_p.get() > 0) {
+		const Eulerf euler = getFixedWingAttitudeEuler();
+
+		if (fabsf(euler.theta()) > fabsf(math::radians(static_cast<float>(_param_vt_fw_qc_p.get())))) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+bool Tailsitter::isRollExceeded()
+{
+	if (_common_vtol_mode != mode::FIXED_WING) {
+		return false;
+	}
+
+	// fixed-wing maximum roll angle
+	if (_param_vt_fw_qc_r.get() > 0) {
+		const Eulerf euler = getFixedWingAttitudeEuler();
+
+		if (fabsf(euler.phi()) > fabsf(math::radians(static_cast<float>(_param_vt_fw_qc_r.get())))) {
+			return true;
+		}
+	}
+
+	return false;
 }
 
 void Tailsitter::update_vtol_state()
@@ -82,6 +127,8 @@ void Tailsitter::update_vtol_state()
 		case vtol_mode::FW_MODE:
 			resetTransitionStates();
 			_vtol_mode = vtol_mode::TRANSITION_BACK;
+			_back_trans_vertical_since = 0;
+			captureBackTransitionLeg();
 			break;
 
 		case vtol_mode::TRANSITION_FRONT_P1:
@@ -89,15 +136,44 @@ void Tailsitter::update_vtol_state()
 			_vtol_mode = vtol_mode::MC_MODE;
 			break;
 
-		case vtol_mode::TRANSITION_BACK:
-			const float pitch = Eulerf(Quatf(_v_att->q)).theta();
+		case vtol_mode::TRANSITION_BACK: {
+				const float pitch = Eulerf(Quatf(_v_att->q)).theta();
+				const bool pitch_reached = pitch >= PITCH_THRESHOLD_AUTO_TRANSITION_TO_MC;
 
-			// check if we have reached pitch angle to switch to MC mode
-			if (pitch >= PITCH_THRESHOLD_AUTO_TRANSITION_TO_MC || _time_since_trans_start > _param_vt_b_trans_dur.get()) {
-				_vtol_mode = vtol_mode::MC_MODE;
+				// optionally also require the vehicle to have slowed down before handing over to hover
+				bool slow_enough = true;
+
+				if (_param_vt_b_hov_spd.get() > FLT_EPSILON && _local_pos->v_xy_valid) {
+					slow_enough = Vector2f(_local_pos->vx, _local_pos->vy).norm() <= _param_vt_b_hov_spd.get();
+				}
+
+				// don't wait for the speed forever once vertical: in wind the vehicle drifts at about the wind
+				// speed while the transition holds it vertical, so it may never get slow enough
+				bool waited_long_enough = false;
+
+				if (pitch_reached) {
+					if (_back_trans_vertical_since == 0) {
+						_back_trans_vertical_since = hrt_absolute_time();
+					}
+
+					waited_long_enough = _param_vt_b_spd_wait.get() > FLT_EPSILON
+							     && hrt_elapsed_time(&_back_trans_vertical_since) > _param_vt_b_spd_wait.get() * 1_s;
+
+				} else {
+					_back_trans_vertical_since = 0;
+				}
+
+				const float timeout = (_param_vt_b_trans_tout.get() > FLT_EPSILON)
+						      ? math::max(_param_vt_b_trans_tout.get(), _param_vt_b_trans_dur.get())
+						      : _param_vt_b_trans_dur.get();
+
+				// check if we have reached pitch angle (and speed) to switch to MC mode
+				if ((pitch_reached && (slow_enough || waited_long_enough)) || _time_since_trans_start > timeout) {
+					_vtol_mode = vtol_mode::MC_MODE;
+				}
+
+				break;
 			}
-
-			break;
 		}
 
 	} else {  // user switchig to FW mode
@@ -190,6 +266,10 @@ void Tailsitter::update_transition_state()
 			// multirotor frame
 			_q_trans_start = _q_trans_start * Quatf(Eulerf(0, -M_PI_2_F, 0));
 
+			// tilt of the start setpoint away from hover, used by the closed-loop pitch ramp
+			_back_trans_tilt_start = acosf(math::constrain(Dcmf(_q_trans_start)(2, 2), -1.f, 1.f));
+			_back_trans_angle = 0.f;
+
 		} else if (_vtol_mode == vtol_mode::TRANSITION_FRONT_P1) {
 			// initial attitude setpoint for the transition should be with wings level
 			const Eulerf setpoint_euler(Quatf(_mc_virtual_att_sp->q_d));
@@ -224,7 +304,19 @@ void Tailsitter::update_transition_state()
 		// calculate pitching rate - and constrain to at least 0.1s transition time
 		const float trans_pitch_rate = M_PI_2_F / math::max(_param_vt_b_trans_dur.get(), 0.1f);
 
-		if (tilt > 0.01f) {
+		if (_param_vt_b_pitch_lead.get() > FLT_EPSILON) {
+			// closed-loop ramp: advance at the nominal rate, but never more than VT_B_PITCH_LEAD ahead of
+			// how far the vehicle has actually rotated towards hover
+			const float tilt_vehicle = acosf(math::constrain(Dcmf(Quatf(_v_att->q))(2, 2), -1.f, 1.f));
+			const float progress_vehicle = math::max(_back_trans_tilt_start - tilt_vehicle, 0.f);
+
+			_back_trans_angle += trans_pitch_rate * _transition_dt;
+			_back_trans_angle = math::min(_back_trans_angle, progress_vehicle + math::radians(_param_vt_b_pitch_lead.get()));
+			_back_trans_angle = math::constrain(_back_trans_angle, 0.f, _back_trans_tilt_start);
+
+			_q_trans_sp = Quatf(AxisAnglef(_trans_rot_axis, _back_trans_angle)) * _q_trans_start;
+
+		} else if (tilt > 0.01f) {
 			_q_trans_sp = Quatf(AxisAnglef(_trans_rot_axis,
 						       _time_since_trans_start * trans_pitch_rate)) * _q_trans_start;
 		}
@@ -235,12 +327,88 @@ void Tailsitter::update_transition_state()
 	if (_vtol_mode == vtol_mode::TRANSITION_BACK) {
 		const float progress = math::constrain(_time_since_trans_start / B_TRANS_THRUST_BLENDING_DURATION, 0.f, 1.f);
 		blendThrottleBeginningBackTransition(progress);
+
+		// thrust floor (note: MC thrust is negative z)
+		if (_param_vt_b_thr_min.get() > FLT_EPSILON) {
+			_v_att_sp->thrust_body[2] = math::min(_v_att_sp->thrust_body[2], -_param_vt_b_thr_min.get());
+		}
 	}
 
 	_v_att_sp->timestamp = hrt_absolute_time();
 
-	const Eulerf euler_sp(_q_trans_sp);
-	_q_trans_sp.copyTo(_v_att_sp->q_d);
+	if (_vtol_mode == vtol_mode::TRANSITION_BACK && _leg_ref_timestamp != 0) {
+		backTransitionAttitude().copyTo(_v_att_sp->q_d);
+
+	} else {
+		_q_trans_sp.copyTo(_v_att_sp->q_d);
+	}
+}
+
+void Tailsitter::captureBackTransitionLeg()
+{
+	_leg_ref_timestamp = 0;
+	_path_bank = 0.f;
+
+	if (!_param_vt_b_path_en.get() || !_attc->in_auto_mission() || !_v_control_mode->flag_control_position_enabled
+	    || !_local_pos->xy_global || !_local_pos->ref_timestamp
+	    || !PX4_ISFINITE(_local_pos->ref_lat) || !PX4_ISFINITE(_local_pos->ref_lon)) {
+		return;
+	}
+
+	const auto &triplet = *_attc->get_pos_sp_triplet();
+	const auto &from = triplet.previous;
+	const auto &to = triplet.current;
+
+	if (!from.valid || !to.valid || (to.type != position_setpoint_s::SETPOINT_TYPE_POSITION
+					 && to.type != position_setpoint_s::SETPOINT_TYPE_LAND)
+	    || !PX4_ISFINITE(from.lat) || !PX4_ISFINITE(from.lon) || !PX4_ISFINITE(to.lat) || !PX4_ISFINITE(to.lon)) {
+		return;
+	}
+
+	const MapProjection projection(_local_pos->ref_lat, _local_pos->ref_lon);
+	_leg_start = projection.project(from.lat, from.lon);
+	const Vector2f leg = projection.project(to.lat, to.lon) - _leg_start;
+	const float length = leg.norm();
+
+	if (PX4_ISFINITE(length) && length >= 1.f) {
+		_leg_direction = leg / length;
+		_leg_ref_timestamp = _local_pos->ref_timestamp;
+		_leg_xy_reset_counter = _local_pos->xy_reset_counter;
+		_leg_vxy_reset_counter = _local_pos->vxy_reset_counter;
+	}
+}
+
+Quatf Tailsitter::backTransitionAttitude()
+{
+	const Vector2f position(_local_pos->x, _local_pos->y);
+	const Vector2f velocity(_local_pos->vx, _local_pos->vy);
+
+	if (!_param_vt_b_path_en.get() || !_attc->in_auto_mission() || !_v_control_mode->flag_control_position_enabled
+	    || !_local_pos->xy_valid || !_local_pos->v_xy_valid || !_local_pos->xy_global
+	    || hrt_elapsed_time(&_local_pos->timestamp_sample) > 500_ms
+	    || _local_pos->ref_timestamp != _leg_ref_timestamp || _local_pos->xy_reset_counter != _leg_xy_reset_counter
+	    || _local_pos->vxy_reset_counter != _leg_vxy_reset_counter
+	    || !position.isAllFinite() || !velocity.isAllFinite()) {
+		_leg_ref_timestamp = 0;
+		return _q_trans_sp;
+	}
+
+	// Right of the leg is positive in the local north/east frame.
+	const Vector2f right(-_leg_direction(1), _leg_direction(0));
+	const float offset = right.dot(position - _leg_start);
+	const float drift = right.dot(velocity);
+	const float position_gain = math::max(_param_vt_b_path_p.get(), 0.f);
+	const float velocity_gain = math::max(_param_vt_b_path_d.get(), 0.f);
+	const float lateral_accel = -position_gain * offset - velocity_gain * drift;
+	const float limit = math::radians(math::constrain(_param_vt_b_path_ang.get(), 0.f, 90.f));
+	const float target = math::constrain(atan2f(lateral_accel, CONSTANTS_ONE_G), -limit, limit);
+	const float step = math::radians(10.f) * _transition_dt;
+	_path_bank = math::constrain(_path_bank + math::constrain(target - _path_bank, -step, step), -limit, limit);
+
+	// Rotate the nominal pitch-up attitude about the horizontal leg in earth axes.
+	// Keep _q_trans_sp unmodified so this correction never accumulates in the pitch ramp.
+	const Vector3f axis(_leg_direction(0), _leg_direction(1), 0.f);
+	return Quatf(AxisAnglef(axis, _path_bank)) * _q_trans_sp;
 }
 
 void Tailsitter::waiting_on_tecs()

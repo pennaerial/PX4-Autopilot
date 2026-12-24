@@ -44,6 +44,13 @@ FlightTaskTransition::FlightTaskTransition()
 	param_get(param_find("FW_PSP_OFF"), &_param_fw_psp_off);
 	param_get(param_find("VT_B_DEC_I"), &_param_vt_b_dec_i);
 	param_get(param_find("VT_B_DEC_MSS"), &_param_vt_b_dec_mss);
+
+	// Tailsitter back-transition: optionally let the vehicle trade speed for height instead of holding altitude
+	int32_t vt_type = -1;
+	float vt_b_clmb_max = 0.f;
+	param_get(param_find("VT_TYPE"), &vt_type);
+	param_get(param_find("VT_B_CLMB_MAX"), &vt_b_clmb_max);
+	_back_transition_climb_max = (vt_type == 0) ? math::max(vt_b_clmb_max, 0.f) : 0.f;
 }
 
 bool FlightTaskTransition::activate(const trajectory_setpoint_s &last_setpoint)
@@ -83,6 +90,15 @@ bool FlightTaskTransition::update()
 
 	// slowly move vertical velocity setpoint to zero
 	_velocity_setpoint(2) = _vel_z_filter.update(0.0f, _deltatime);
+
+	// Allow climbing during a tailsitter back-transition: while the vehicle climbs (up to VT_B_CLMB_MAX),
+	// track the current climb rate so the controller neither cuts thrust nor winds its integrator down.
+	// Faster climbs are pulled back to the limit, descents are still corrected (NED: negative = climbing).
+	if (_back_transition_climb_max > FLT_EPSILON && !_sub_vehicle_status.get().in_transition_to_fw
+	    && PX4_ISFINITE(_velocity(2))) {
+		const float climb_accepted = math::max(_velocity(2), -_back_transition_climb_max);
+		_velocity_setpoint(2) = math::min(_velocity_setpoint(2), climb_accepted);
+	}
 
 	// calculate a horizontal acceleration vector which corresponds to an attitude composed of pitch up by _param_fw_psp_off
 	// and zero roll angle

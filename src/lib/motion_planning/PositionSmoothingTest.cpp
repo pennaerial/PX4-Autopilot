@@ -108,6 +108,32 @@ TEST_F(PositionSmoothingTest, reachesTargetPositionSetpoint)
 	EXPECT_LT(iteration, N_ITER) << "Took too long to converge\n";
 }
 
+TEST_F(PositionSmoothingTest, landDescentProgressesWhileHorizontalReferenceIsFrozen)
+{
+	_position_smoothing.setMaxAllowedHorizontalError(5.f);
+	_position_smoothing.setMaxAllowedVerticalError(1.f);
+	Vector3f position{-81.f, 0.f, 0.f};
+	const Vector3f target{0.f, 0.f, NAN};
+	PositionSmoothing::PositionSmoothingSetpoints out{};
+
+	// Hold for five seconds with the aircraft already behind the reference.
+	for (int i = 0; i < 250; ++i) {
+		_position_smoothing.generateSetpoints(position, target, {NAN, NAN, 0.f}, 0.02f, false, out);
+	}
+
+	EXPECT_FLOAT_EQ(out.position(2), 0.f);
+
+	// Land requests positive-down velocity. Only the measured altitude tracks the reference.
+	for (int i = 0; i < 100; ++i) {
+		_position_smoothing.generateSetpoints(position, target, {NAN, NAN, 1.2f}, 0.02f, false, out);
+		position(2) = out.position(2);
+	}
+
+	EXPECT_FLOAT_EQ(out.position(0), 0.f);
+	EXPECT_GT(out.position(2), 1.f);
+	EXPECT_NEAR(out.velocity(2), 1.2f, 0.01f);
+}
+
 
 TEST_F(PositionSmoothingTest, reachesTargetVelocityIntegration)
 {

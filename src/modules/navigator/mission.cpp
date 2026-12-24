@@ -151,6 +151,8 @@ Mission::do_need_move_to_takeoff()
 
 void Mission::setActiveMissionItems()
 {
+	_align_for_front_transition = false;
+
 	/* Get mission item that comes after current if available */
 	static constexpr size_t max_num_next_items{2u};
 	int32_t next_mission_items_index[max_num_next_items];
@@ -371,6 +373,8 @@ void Mission::handleTakeoff(WorkItemType &new_work_item_type, mission_item_s nex
 
 		new_work_item_type = WorkItemType::WORK_ITEM_TYPE_ALIGN_HEADING;
 
+		_align_for_front_transition = true;
+
 		/* set position setpoint to current while aligning */
 		_mission_item.lat = _global_pos_sub.get().lat;
 		_mission_item.lon = _global_pos_sub.get().lon;
@@ -420,6 +424,7 @@ void Mission::handleVtolTransition(WorkItemType &new_work_item_type, mission_ite
 
 		new_work_item_type = WorkItemType::WORK_ITEM_TYPE_ALIGN_HEADING;
 
+		_align_for_front_transition = int(_mission_item.params[0]) == vtol_vehicle_status_s::VEHICLE_VTOL_STATE_FW;
 		set_align_mission_item(&_mission_item, &next_mission_items[0u]);
 
 		/* set position setpoint to target during the transition */
