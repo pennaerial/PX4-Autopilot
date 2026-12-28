@@ -11,7 +11,7 @@ parameters:
             type: float
             default: 0.0
             min: 0.0
-            max: 0.30
+            max: 0.80
             decimal: 3
         VT_B_ADD_FADE:
             description:

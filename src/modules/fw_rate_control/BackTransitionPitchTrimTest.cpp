@@ -44,6 +44,13 @@ TEST_F(BackTransitionPitchTrim, RoundedQuaternionAtPitchLimits)
 	}
 }
 
+TEST_F(BackTransitionPitchTrim, AcceptsExpandedRange)
+{
+	for (float trim : {0.30f, 0.50f, 0.80f}) {
+		EXPECT_FLOAT_EQ(output(trim), trim);
+	}
+}
+
 TEST_F(BackTransitionPitchTrim, BoundedFade)
 {
 	for (float fade_deg : {15.f, 45.f, 85.f}) {
@@ -51,9 +58,9 @@ TEST_F(BackTransitionPitchTrim, BoundedFade)
 
 		for (int step = 0; step <= 900; ++step) {
 			setPitch(-step * 0.1f);
-			const float trim = output(0.3f, fade_deg);
+			const float trim = output(0.8f, fade_deg);
 			EXPECT_GE(trim, previous - 1e-6f);
-			EXPECT_LE(trim, 0.3f);
+			EXPECT_LE(trim, 0.8f);
 			previous = trim;
 		}
 
@@ -66,7 +73,7 @@ TEST_F(BackTransitionPitchTrim, BoundedFade)
 
 TEST_F(BackTransitionPitchTrim, RejectsInvalidSettingsAndAttitudes)
 {
-	for (float trim : {0.f, -0.1f, 0.31f, NAN, INFINITY}) {
+	for (float trim : {0.f, -0.1f, 0.8001f, NAN, INFINITY}) {
 		EXPECT_FLOAT_EQ(output(trim), 0.f);
 	}
 

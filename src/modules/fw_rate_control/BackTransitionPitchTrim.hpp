@@ -17,7 +17,7 @@ inline float additivePitchTrim(float trim, float fade_deg, const vehicle_attitud
 			       const vehicle_status_s &status, const vehicle_control_mode_s &mode, hrt_abstime now)
 {
 	using namespace time_literals;
-	constexpr float max_trim = 0.30f;
+	constexpr float max_trim = 0.80f;
 	constexpr float min_fade_deg = 15.f;
 	constexpr float max_fade_deg = 85.f;
 	constexpr float max_norm_error = 0.01f;
