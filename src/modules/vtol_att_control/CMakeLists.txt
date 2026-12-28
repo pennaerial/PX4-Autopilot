@@ -39,4 +39,9 @@ px4_add_module(
 		vtol_type.cpp
 		tailsitter.cpp
 		standard.cpp
+		BackTransitionTurn.hpp
+	MODULE_CONFIG
+		module.yaml
 	)
+
+px4_add_unit_gtest(SRC BackTransitionTurnTest.cpp)

@@ -121,6 +121,66 @@ The test target alone uses `-fno-access-control` to inspect internal attitude an
 controllers. The observations cover software signals only. Physical mounting, control
 surface direction and flight behavior require independent verification.
 
+### Back-transition turning
+
+[TURN settings and mode selection](px4-modifications.md#optional-back-transition-turning)
+apply only during the tailsitter transition from fixed wing to multicopter.
+[Tailsitter](../src/modules/vtol_att_control/tailsitter.cpp) captures the current
+position or land target once on entry to back transition in Auto Mission with
+position control. It requires a valid previous point, a leg of at least 1 m and
+a global reference. PATH has priority. Disabling the selected mode cancels the
+correction for this transition. Changing modes cannot start steering halfway through.
+
+The [TURN controller](../src/modules/vtol_att_control/BackTransitionTurn.hpp)
+requires at least 15 m to target, 6 m/s horizontal groundspeed and a horizontal
+nose projection of at least 0.5. Both heading and ground track must be within 60°
+of the target bearing. An invalid rate or failed entry check leaves the nominal
+attitude in place. Loss of mission or position control, invalid horizontal data,
+position samples older than 250 ms, local reference changes or position, velocity
+or heading resets cancel TURN and return directly to the nominal setpoint.
+
+TURN adds a heading offset about local NED down, limited to ±35° from entry at up
+to 5°/s. Half the ground-track error to the target sets the requested bank about
+airplane forward (tailsitter −body Z), capped at ±6° before fading. The smaller
+of two linear weights scales bank demand and heading slew. Groundspeed fades from
+10 to 6 m/s and the nominal horizontal nose projection fades from 0.70 to 0.35.
+There is no switch at 45° measured pitch. Below either lower threshold, inside
+15 m or once the aircraft stops closing, TURN holds the heading offset and slews
+bank toward zero without restarting. A slow bank rate can leave residual bank at
+handoff. Cancellation and exit bypass the slew limit.
+
+**Trim interaction.** The rotations preserve the commanded thrust tilt and leave
+the nominal pitch ramp untouched. [Additive trim in PR #14](https://github.com/pennaerial/PX4-Autopilot/pull/14)
+acts later on pitch torque. Its fade reads measured body X projected onto local
+down. With perfect tracking of a wings-level pitch ramp, added bank multiplies
+that projection by the cosine of bank. Heading alone leaves it unchanged.
+
+**Verification.** The Advanced FMU-v6C and default SITL builds passed locally.
+The [TURN unit tests](../src/modules/vtol_att_control/BackTransitionTurnTest.cpp)
+cover selection, entry rejection, left and right limits, bank slew, release,
+reset, heading wrap, thrust tilt and the trim projection. The existing
+[frame](#tailsitter-frame-checks) and [heading](../src/modules/navigator/TransitionHeadingSettlingTest.cpp)
+checks passed. To repeat the focused tests after configuring `px4_sitl_test`, run
+
+```sh
+ninja -C build/px4_sitl_test unit-BackTransitionTurn functional-TailsitterFrame unit-TransitionHeadingSettling
+ctest --test-dir build/px4_sitl_test -R 'BackTransitionTurn|TailsitterFrame|TransitionHeadingSettling' --output-on-failure
+```
+
+A separate build combined TURN with [trim at c08512a7e3](https://github.com/pennaerial/PX4-Autopilot/blob/c08512a7e3154998c6d799b81e854934b5bdd2f0/src/modules/fw_rate_control/BackTransitionPitchTrim.hpp).
+Both targets built, both features defaulted off and the same suites plus the
+[trim tests](https://github.com/pennaerial/PX4-Autopilot/blob/c08512a7e3154998c6d799b81e854934b5bdd2f0/src/modules/fw_rate_control/BackTransitionPitchTrimTest.cpp) passed.
+A host check of the combined functions
+used 1,001 samples over a linear 10 s pitch-up from level to vertical, fixed
+20 m/s north velocity, a target 100 m north and 100 m east or west, and rates
+of 1, 5, 10 and 20°/s. Feeding commanded attitudes as measurements changed
+the +0.20 trim output by at most 0.000615 versus nominal at 45° fade.
+Disabled trim and failsafe returned zero. This synthetic check assumes perfect
+tracking. Closed-loop performance and actuator margin remain open. Compare
+pitch tracking, servo saturation, unallocated torque, cross-track error and
+contact tilt with and without TURN in still air and crosswind before drawing
+flight conclusions. No hardware or flight validation.
+
 ## Run the existing checks
 
 The [Penn AiR checks workflow](../.github/workflows/pennair-checks.yml) runs the full `make tests` suite
