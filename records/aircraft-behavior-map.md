@@ -78,6 +78,27 @@ The last column gives the next observable check. Test results are listed separat
 | Repeat takeoff | [Feasibility checker](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/navigator/MissionFeasibility/FeasibilityChecker.cpp#L314-L360) → mission progression | Compare a second takeoff after a valid landing against a second takeoff without one. Check mission acceptance separately from actual landing completion. |
 | Hover collection | [Generator](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/mc_autotune_attitude_control/mc_autotune_attitude_control.cpp) → [applied reference](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/msg/HoverExcitation.msg) → [ULog topics](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/logger/logged_topics.cpp) | Join by run ID and sequence. Compare requested, limited and total rate setpoints, clipping, gaps and stop reason. A request acknowledgement alone cannot establish that excitation was applied. |
 
+### Additive back-transition pitch trim
+
+The [timed pitch ramp and lateral correction](../src/modules/vtol_att_control/tailsitter.cpp) still set the attitude target. The [rate controller](../src/modules/fw_rate_control/FixedwingRateControl.cpp) adds a positive pitch command after airspeed scaling and before checking remaining integral margin. Neither [trim eligibility](../src/modules/fw_rate_control/BackTransitionPitchTrim.hpp) nor the fade reads `VT_B_PATH_EN`. The [older research implementation](https://github.com/pennaerial/PX4-Autopilot/blob/c7ad7da2e0/src/modules/vtol_att_control/tailsitter.cpp#L389) skips its own trim controller when path steering is enabled.
+
+For a valid hover-frame quaternion, clamp the normalized body X projection onto local down to [0, 1] before taking the inverse sine. Divide the angle by `VT_B_ADD_FADE`, clamp to [0, 1] and apply smoothstep to scale `VT_B_ADD_TRIM`. A residual can remain at the normal handoff near −15°. The controller drops the addition when it observes exit, failure, reset or lost eligibility. It requires armed attitude and rate control, agreement between Commander and direct VTOL state, attitude and rate target ages at most 100 ms and VTOL status at most 1.5 s old. It cannot retract an already published sample.
+
+Both Advanced FMU-v6c and default SITL built locally on `acc7d96a58` with this patch. Seven focused [host tests](../src/modules/fw_rate_control/BackTransitionPitchTrimTest.cpp) passed, including rounded horizontal attitude, bank and heading, fade bounds, stale inputs and abort before Commander updates. Parameter metadata checks on both targets confirmed a zero default and separate keys from research.
+
+[Long-approach SITL logs](https://drive.google.com/drive/folders/14bsiSZr4JOWYSaPjLeZ-JsbUDmw2nwob) use mission 2755479958, landing Param1 3, 45° fade, P 0.05, I 0.10, D 0, stall scaling off and 5 ms delay. Wind blows west at 6.7056 m/s. The wind cases use a 30 s mission heading timeout override above the published 20 s limit. Back-transition timeout stays at 25 s.
+
+| Run | Air | Path | Trim | Peak pitch rate in first 0.5 s [deg/s] | Handoff [s] | Exit groundspeed [m/s] | Contact miss [m] | Result |
+|---|---|---|---|---|---|---|---|---|
+| 01 | Still | Off | +0.20 | 275 | 10.87 | 4.91 | 0.10 | Finished and landed |
+| 02 | Wind | Off | +0.20 | 216 | 12.92 | 8.21 | 18.19 | Early or hard contact |
+| 03 | Wind | On | 0 | 37 | 12.43 | 2.87 | 0.23 | Early or hard contact |
+| 04 | Wind | On | +0.20 | 218 | 11.89 | 3.10 | 2.40 | Early or hard contact |
+
+The prior local trim implementation on the same base, mission, wind and physics completed a path-off landing 19.88 m from target after a 12.92 s handoff. Run 02 reproduced the handoff time but ended at 44.48° contact tilt versus 13.16° previously. The cause of the changed landing outcome remains unresolved.
+
+Run 02 used the two-second wait after reaching pitch. The others met both pitch and speed gates. At 0.22–0.90 s in runs 03 and 04 the peak commanded body Y tilt from horizontal was 7.93° in both. Subtracting the pitch P and feedforward terms from virtual fixed-wing pitch torque gave median residuals near 0 and +0.20 respectively, before the delayed integral could engage. This estimate uses interpolated log samples. The two commands coexist, but actuator authority is shared. Run 04 reached a normalized servo limit and showed some unallocated torque. One trial per case leaves repeatability open. Repeat the comparison at a second entry speed and inspect saturation and contact tilt before flight consideration. No hardware or flight validation.
+
 ### Tailsitter frame checks
 
 In forward flight, airplane roll is **−body Z**, pitch is **+body Y**, and yaw is **+body X**.

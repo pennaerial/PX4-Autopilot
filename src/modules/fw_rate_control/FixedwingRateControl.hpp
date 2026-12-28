@@ -71,6 +71,7 @@
 #include <uORB/topics/vehicle_thrust_setpoint.h>
 #include <uORB/topics/vehicle_torque_setpoint.h>
 #include <uORB/topics/hover_rate_gains.h>
+#include <uORB/topics/vtol_vehicle_status.h>
 
 using matrix::Eulerf;
 using matrix::Quatf;
@@ -111,6 +112,7 @@ private:
 	uORB::Subscription _vehicle_land_detected_sub{ORB_ID(vehicle_land_detected)};
 	uORB::Subscription _vehicle_status_sub{ORB_ID(vehicle_status)};
 	uORB::Subscription _vehicle_rates_sub{ORB_ID(vehicle_angular_velocity)};
+	uORB::Subscription _vtol_vehicle_status_sub{ORB_ID(vtol_vehicle_status)};
 	uORB::Subscription _vehicle_attitude_sub{ORB_ID(vehicle_attitude)};
 
 	float _tailsitter_trim_scale{1.f}; ///< fixed-wing trim fade for tailsitters: 0 nose vertical (hover), 1 nose horizontal
@@ -212,6 +214,8 @@ private:
 		(ParamFloat<px4::params::FW_HOV_P_P>) _param_fw_hov_p_p,
 		(ParamFloat<px4::params::FW_HOV_P_I>) _param_fw_hov_p_i,
 		(ParamFloat<px4::params::FW_HOV_Y_I>) _param_fw_hov_y_i,
+		(ParamFloat<px4::params::VT_B_ADD_TRIM>) _param_vt_b_add_trim,
+		(ParamFloat<px4::params::VT_B_ADD_FADE>) _param_vt_b_add_fade,
 		(ParamFloat<px4::params::FW_BTRANS_P_P>) _param_fw_btrans_p_p,
 		(ParamFloat<px4::params::FW_BTRANS_P_I>) _param_fw_btrans_p_i,
 		(ParamFloat<px4::params::FW_BTRANS_P_IMAX>) _param_fw_btrans_p_imax,
@@ -245,6 +249,7 @@ private:
 	RateControl _rate_control; ///< class for rate control calculations
 
 	void updateRateGains(bool back_transition);
+	float backTransitionPitchTrim();
 	float updateBackPitchIntegral(float error, float pitch_command, float dt);
 
 	void updateActuatorControlsStatus(float dt);
