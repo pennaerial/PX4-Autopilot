@@ -88,6 +88,15 @@ verify that the required suites ran. The test target leaves flight control code 
   applies `MPC_Z_ERR_MAX` so falling behind in XY need not freeze descent. [Mission feasibility](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/navigator/MissionFeasibility/FeasibilityChecker.cpp)
   allows another takeoff after a valid landing. Neither change supplies runway touchdown detection.
 
+### Home altitude during mission commands
+
+[Navigator](../src/modules/navigator/mission_base.cpp) backports
+[PX4 #26662](https://github.com/PX4/PX4-Autopilot/pull/26662). A home update during
+a command without a position, including VTOL transition, leaves the previous, current
+and next altitude targets intact. Navigator records the update immediately so the next
+waypoint cannot apply it again. Items with a position keep their existing altitude handling.
+See the [back-transition regression](aircraft-behavior-map.md#home-updates-during-back-transition).
+
 ### VTOL Land options
 
 [PR #9](https://github.com/pennaerial/PX4-Autopilot/pull/9) adds two opt-in multicopter
