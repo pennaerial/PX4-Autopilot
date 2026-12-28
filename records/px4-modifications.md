@@ -90,6 +90,15 @@ verify that the required suites ran. The test target leaves flight control code 
 
 - **Tailsitter back-transition pitch trim.** The [fixed-wing rate controller](../src/modules/fw_rate_control/FixedwingRateControl.cpp) adds a [guarded pitch offset](../src/modules/fw_rate_control/BackTransitionPitchTrim.hpp) before the delayed integral checks command margin. [Parameters](../src/modules/fw_rate_control/module.yaml) are `VT_B_ADD_TRIM` (0 to +0.30, default 0) and `VT_B_ADD_FADE` (15° to 85°, default 45°). Old research keys `VT_B_TRIM`, `VT_B_FADE` and `VT_B_TR_EN` do not enable or configure this feature. Set the new trim explicitly to opt in. The existing ramp, gains, path steering, Navigator prediction and handoff remain unchanged. [Tests and SITL evidence](aircraft-behavior-map.md#additive-back-transition-pitch-trim) show concurrent steering and trim, a large entry pitch rate and unsuccessful crosswind landings.
 
+### Home altitude during mission commands
+
+[Navigator](../src/modules/navigator/mission_base.cpp) backports
+[PX4 #26662](https://github.com/PX4/PX4-Autopilot/pull/26662). A home update during
+a command without a position, including VTOL transition, leaves the previous, current
+and next altitude targets intact. Navigator records the update immediately so the next
+waypoint cannot apply it again. Items with a position keep their existing altitude handling.
+See the [back-transition regression](aircraft-behavior-map.md#home-updates-during-back-transition).
+
 ### VTOL Land options
 
 [PR #9](https://github.com/pennaerial/PX4-Autopilot/pull/9) adds two opt-in multicopter

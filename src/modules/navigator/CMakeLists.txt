@@ -77,3 +77,9 @@ px4_add_unit_gtest(SRC VtolLandSettlingTest.cpp)
 if(TARGET unit-VtolLandSettling)
 	add_dependencies(unit-VtolLandSettling uorb_headers)
 endif()
+
+px4_add_functional_gtest(
+	SRC MissionHomeAltitudeTest.cpp
+	COMPILE_FLAGS -fno-access-control
+	LINKLIBS modules__navigator
+)

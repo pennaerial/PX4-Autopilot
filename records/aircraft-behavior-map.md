@@ -21,6 +21,21 @@ defaults to enabled. The mission plan alone cannot identify which controller ran
 | Land already in hover | [Auto task](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp) → [trajectory smoother](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/lib/motion_planning/PositionSmoothing.cpp) → [multicopter land detector](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/land_detector/MulticopterLandDetector.cpp) | Compare commanded and measured vertical motion as XY lag grows. Check altitude lag separately. The [descent test](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/lib/motion_planning/PositionSmoothingTest.cpp#L111-L137) exercises the reference generator only. |
 | Abort or go-around | [Abort status](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/fw_mode_manager/FixedWingModeManager.cpp#L293-L315) → [Navigator handling](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/navigator/mission_base.cpp#L868-L910) | In simulation, compare automatic and operator requests before and during flare. During flare, the status gate still accepts operator aborts and inhibits automatic ones. Record the resulting mode, climb and loiter target. |
 
+### Home updates during back transition
+
+When `home_position.update_count` advances, [Navigator](../src/modules/navigator/mission_base.cpp)
+checks [whether the active item has a position](../src/modules/navigator/mission_block.cpp).
+During `DO_VTOL_TRANSITION`, compare `position_setpoint_triplet.current.alt` in meters
+above mean sea level before and after the update. It should retain the approach target.
+An ordinary relative waypoint should still follow a new home altitude.
+
+The [host test](../src/modules/navigator/MissionHomeAltitudeTest.cpp) changes home from
+36.53 m to 35.20 m above mean sea level. On [the original firmware](https://github.com/pennaerial/PX4-Autopilot/commit/acc7d96a58826f32ebf39dfde5c5426b88e4f821)
+the transition target fell from 66.53 m to 35.20 m. With the [backport](https://github.com/pennaerial/PX4-Autopilot/commit/e1a4d40cd2692704a021bef23c126474d94f9e4c)
+it stayed at 66.53 m. The separate 30 m relative waypoint case produced 65.20 m on
+both versions. Run `make tests TESTFILTER=MissionHomeAltitude` to repeat these checks.
+The test injects the home update directly. Sensor-driven SITL and flight verification remain open.
+
 ### Settled VTOL Land approaches (Param1 2 or 3)
 
 For a simple `MAV_CMD_NAV_VTOL_LAND` item (85), inspect Param1 in the uploaded mission.
