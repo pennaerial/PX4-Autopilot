@@ -97,6 +97,31 @@ and next altitude targets intact. Navigator records the update immediately so th
 waypoint cannot apply it again. Items with a position keep their existing altitude handling.
 See the [back-transition regression](aircraft-behavior-map.md#home-updates-during-back-transition).
 
+### Optional back-transition turning
+
+TURN steers a tailsitter toward the mission target captured at the start of back
+transition. It is experimental and **off by default**. For a SITL comparison, set
+these [parameters](../src/modules/vtol_att_control/module.yaml) in QGroundControl
+before entering the transition. Check saved values when reusing a simulation profile.
+
+| `VT_B_PATH_EN` | `VT_B_TURN_EN` | Lateral guidance |
+|---|---|---|
+| 0 | 0 | Nominal pitch-up attitude |
+| 0 | 1 | TURN toward the captured target if entry checks pass |
+| 1 | Either | Existing PATH correction relative to the captured leg |
+
+`VT_B_TURN_RATE` limits how quickly TURN adds or removes bank in degrees per second.
+The [controller](../src/modules/vtol_att_control/BackTransitionTurn.hpp) reads it at
+entry. With sustained demand, moving from level to the 6° cap takes 0.6 s at the
+10°/s default or 1.2 s at 5°/s. A slower setting also delays leveling. The 1–20°/s
+range is a software constraint. Actual roll rate and ground track depend on the
+aircraft. The heading offset has separate limits. Set `VT_B_TURN_EN` to 0 to
+disable TURN. Leave PATH at 0 as well to disable both corrections.
+
+TURN leaves the pitch ramp, thrust schedule, handoff criteria and landing sequence
+in place. It has no dependency on additive pitch trim. See the
+[guidance checks and trim interaction](aircraft-behavior-map.md#back-transition-turning).
+
 ### VTOL Land options
 
 [PR #9](https://github.com/pennaerial/PX4-Autopilot/pull/9) adds two opt-in multicopter

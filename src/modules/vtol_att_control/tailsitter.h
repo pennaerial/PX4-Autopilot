@@ -43,6 +43,7 @@
 #define TAILSITTER_H
 
 #include "vtol_type.h"
+#include "BackTransitionTurn.hpp"
 
 #include <parameters/param.h>
 #include <drivers/drv_hrt.h>
@@ -104,6 +105,7 @@ private:
 	uint8_t _leg_xy_reset_counter{0};
 	uint8_t _leg_vxy_reset_counter{0};
 	float _path_bank{0.f};
+	BackTransitionTurn _turn{};
 
 	bool isFrontTransitionCompletedBase() override;
 	bool isPitchExceeded() override;
@@ -114,6 +116,8 @@ private:
 	DEFINE_PARAMETERS_CUSTOM_PARENT(VtolType,
 					(ParamFloat<px4::params::FW_PSP_OFF>) _param_fw_psp_off,
 					(ParamBool<px4::params::VT_B_PATH_EN>) _param_vt_b_path_en,
+					(ParamBool<px4::params::VT_B_TURN_EN>) _param_vt_b_turn_en,
+					(ParamFloat<px4::params::VT_B_TURN_RATE>) _param_vt_b_turn_rate,
 					(ParamFloat<px4::params::VT_B_PATH_P>) _param_vt_b_path_p,
 					(ParamFloat<px4::params::VT_B_PATH_D>) _param_vt_b_path_d,
 					(ParamFloat<px4::params::VT_B_PATH_ANG>) _param_vt_b_path_ang,

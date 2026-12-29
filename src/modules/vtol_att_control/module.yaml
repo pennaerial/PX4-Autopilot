@@ -1,0 +1,26 @@
+module_name: vtol_att_control
+parameters:
+- group: VTOL Attitude Control
+  definitions:
+    VT_B_TURN_EN:
+      description:
+        short: Experimental tailsitter turn during back transition
+        long: |
+          Steer toward the mission target captured at back-transition entry.
+          Enable before the transition. VT_B_PATH_EN takes priority.
+      type: boolean
+      default: 0
+    VT_B_TURN_RATE:
+      description:
+        short: Back-transition TURN bank setpoint slew limit
+        long: |
+          Maximum rate of change of the added bank command, including return
+          to level. Sampled at TURN entry. The bank cap remains 6 degrees
+          and the heading offset rate remains limited to 5 degrees per second.
+      type: float
+      unit: deg/s
+      min: 1
+      max: 20
+      default: 10
+      increment: 1
+      decimal: 1

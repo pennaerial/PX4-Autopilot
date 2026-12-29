@@ -348,8 +348,12 @@ void Tailsitter::captureBackTransitionLeg()
 {
 	_leg_ref_timestamp = 0;
 	_path_bank = 0.f;
+	_turn = {};
 
-	if (!_param_vt_b_path_en.get() || !_attc->in_auto_mission() || !_v_control_mode->flag_control_position_enabled
+	const bool use_turn = BackTransitionTurn::selected(_param_vt_b_turn_en.get(), _param_vt_b_path_en.get());
+
+	if ((!_param_vt_b_path_en.get() && !use_turn) || !_attc->in_auto_mission()
+	    || !_v_control_mode->flag_control_position_enabled
 	    || !_local_pos->xy_global || !_local_pos->ref_timestamp
 	    || !PX4_ISFINITE(_local_pos->ref_lat) || !PX4_ISFINITE(_local_pos->ref_lon)) {
 		return;
@@ -367,10 +371,23 @@ void Tailsitter::captureBackTransitionLeg()
 
 	const MapProjection projection(_local_pos->ref_lat, _local_pos->ref_lon);
 	_leg_start = projection.project(from.lat, from.lon);
-	const Vector2f leg = projection.project(to.lat, to.lon) - _leg_start;
+	const Vector2f target_ne_m = projection.project(to.lat, to.lon);
+	const Vector2f leg = target_ne_m - _leg_start;
 	const float length = leg.norm();
 
 	if (PX4_ISFINITE(length) && length >= 1.f) {
+		if (use_turn) {
+			const Vector2f position_ne_m(_local_pos->x, _local_pos->y);
+			const Vector2f velocity_ne_m_s(_local_pos->vx, _local_pos->vy);
+
+			if (!_local_pos->xy_valid || !_local_pos->v_xy_valid || !_local_pos->timestamp_sample
+			    || hrt_elapsed_time(&_local_pos->timestamp_sample) > 250_ms
+			    || !_turn.start(target_ne_m, position_ne_m, velocity_ne_m_s, Quatf(_v_att->q),
+					    _local_pos->heading_reset_counter, _param_vt_b_turn_rate.get())) {
+				return;
+			}
+		}
+
 		_leg_direction = leg / length;
 		_leg_ref_timestamp = _local_pos->ref_timestamp;
 		_leg_xy_reset_counter = _local_pos->xy_reset_counter;
@@ -383,14 +400,29 @@ Quatf Tailsitter::backTransitionAttitude()
 	const Vector2f position(_local_pos->x, _local_pos->y);
 	const Vector2f velocity(_local_pos->vx, _local_pos->vy);
 
-	if (!_param_vt_b_path_en.get() || !_attc->in_auto_mission() || !_v_control_mode->flag_control_position_enabled
+	const bool path_enabled = _param_vt_b_path_en.get();
+	const bool guidance_enabled = _turn.active() ? BackTransitionTurn::selected(_param_vt_b_turn_en.get(), path_enabled)
+				      : path_enabled;
+
+	if (!guidance_enabled || !_attc->in_auto_mission() || !_v_control_mode->flag_control_position_enabled
 	    || !_local_pos->xy_valid || !_local_pos->v_xy_valid || !_local_pos->xy_global
-	    || hrt_elapsed_time(&_local_pos->timestamp_sample) > 500_ms
+	    || hrt_elapsed_time(&_local_pos->timestamp_sample) > (_turn.active() ? 250_ms : 500_ms)
 	    || _local_pos->ref_timestamp != _leg_ref_timestamp || _local_pos->xy_reset_counter != _leg_xy_reset_counter
 	    || _local_pos->vxy_reset_counter != _leg_vxy_reset_counter
 	    || !position.isAllFinite() || !velocity.isAllFinite()) {
 		_leg_ref_timestamp = 0;
 		return _q_trans_sp;
+	}
+
+	if (_turn.active()) {
+		const Quatf command = _turn.update(_q_trans_sp, position, velocity, _transition_dt,
+						   _local_pos->heading_reset_counter);
+
+		if (!_turn.active()) {
+			_leg_ref_timestamp = 0;
+		}
+
+		return command;
 	}
 
 	// Right of the leg is positive in the local north/east frame.
