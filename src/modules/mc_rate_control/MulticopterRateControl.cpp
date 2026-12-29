@@ -209,6 +209,7 @@ MulticopterRateControl::Run()
 
 		} else if (_vehicle_rates_setpoint_sub.update(&vehicle_rates_setpoint)) {
 			if (_vehicle_rates_setpoint_sub.copy(&vehicle_rates_setpoint)) {
+				_indi_rates_sp = vehicle_rates_setpoint;
 				_rates_setpoint(0) = PX4_ISFINITE(vehicle_rates_setpoint.roll)  ? vehicle_rates_setpoint.roll  : rates(0);
 				_rates_setpoint(1) = PX4_ISFINITE(vehicle_rates_setpoint.pitch) ? vehicle_rates_setpoint.pitch : rates(1);
 				_rates_setpoint(2) = PX4_ISFINITE(vehicle_rates_setpoint.yaw)   ? vehicle_rates_setpoint.yaw   : rates(2);
@@ -228,6 +229,8 @@ MulticopterRateControl::Run()
 			control_allocator_status_s control_allocator_status;
 
 			if (_control_allocator_status_sub.update(&control_allocator_status)) {
+				_roll_unallocated = control_allocator_status.unallocated_torque[0];
+				_motor_status_time = control_allocator_status.timestamp;
 				Vector<bool, 3> saturation_positive;
 				Vector<bool, 3> saturation_negative;
 
@@ -252,6 +255,17 @@ MulticopterRateControl::Run()
 
 			// apply low-pass filtering on yaw axis to reduce high frequency torque caused by rotor acceleration
 			torque_setpoint(2) = _output_lpf_yaw.update(torque_setpoint(2), dt);
+
+			const bool indi_roll_enabled = _hover_rates && !_param_mc_bat_scale_en.get()
+						       && HoverIndiAxis::eligible(_vehicle_status, _vehicle_control_mode, _indi_rates_sp,
+								       !_landed && !_maybe_landed, _motor_status_time, now);
+			const HoverIndi::Settings indi_roll{_param_indi_r_mode.get(), _param_indi_r_k.get(), _param_indi_r_b.get(),
+						     _param_indi_r_lag.get(), _param_indi_r_dly.get()};
+
+			if (_indi_roll.apply(indi_roll, indi_roll_enabled, now, _indi_rates_sp.roll - rates(0),
+					     angular_accel(0), _roll_unallocated, torque_setpoint(0))) {
+				_rate_control.resetIntegral(0);
+			}
 
 			// publish rate controller status
 			rate_ctrl_status_s rate_ctrl_status{};
@@ -301,6 +315,8 @@ MulticopterRateControl::Run()
 
 			updateActuatorControlsStatus(vehicle_torque_setpoint, dt);
 
+		} else {
+			_indi_roll.reset();
 		}
 	}
 

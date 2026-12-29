@@ -34,6 +34,7 @@
 #pragma once
 
 #include <lib/rate_control/rate_control.hpp>
+#include <lib/rate_control/HoverIndiAxis.hpp>
 #include <lib/mathlib/math/filter/AlphaFilter.hpp>
 #include <lib/matrix/matrix/math.hpp>
 #include <lib/perf/perf_counter.h>
@@ -138,7 +139,18 @@ private:
 
 	AlphaFilter<float> _output_lpf_yaw;
 
+	HoverIndiAxis _indi_roll{HoverIndiAxis::Roll};
+	vehicle_rates_setpoint_s _indi_rates_sp{};
+	float _roll_unallocated{0.f};
+	hrt_abstime _motor_status_time{0};
+
 	DEFINE_PARAMETERS(
+		(ParamInt<px4::params::HINDI_R_MODE>) _param_indi_r_mode,
+		(ParamFloat<px4::params::HINDI_R_K>) _param_indi_r_k,
+		(ParamFloat<px4::params::HINDI_R_B>) _param_indi_r_b,
+		(ParamFloat<px4::params::HINDI_R_LAG>) _param_indi_r_lag,
+		(ParamFloat<px4::params::HINDI_R_DLY>) _param_indi_r_dly,
+
 		(ParamFloat<px4::params::MC_HOV_R_P>) _param_mc_hov_r_p,
 		(ParamFloat<px4::params::MC_HOV_R_I>) _param_mc_hov_r_i,
 		(ParamFloat<px4::params::MC_HOV_R_D>) _param_mc_hov_r_d,

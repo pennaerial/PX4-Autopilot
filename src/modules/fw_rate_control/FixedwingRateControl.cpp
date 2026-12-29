@@ -82,11 +82,15 @@ FixedwingRateControl::parameters_update()
 {
 	_hover_integral_enabled = false;
 
-	if (_param_fw_hov_p_i.get() > 0.f || _param_fw_hov_y_i.get() > 0.f) {
+	_hover_surfaces_unlocked = false;
+	const bool hover_integral_requested = _param_fw_hov_p_i.get() > 0.f || _param_fw_hov_y_i.get() > 0.f;
+
+	if (hover_integral_requested || _param_indi_p_mode.get() || _param_indi_y_mode.get()) {
 		// Some non-VTOL builds have no elevon lock parameter.
 		const param_t lock = param_find("VT_ELEV_MC_LOCK");
 		int32_t locked = 1;
-		_hover_integral_enabled = lock != PARAM_INVALID && param_get(lock, &locked) == 0 && !locked;
+		_hover_surfaces_unlocked = lock != PARAM_INVALID && param_get(lock, &locked) == 0 && !locked;
+		_hover_integral_enabled = hover_integral_requested && _hover_surfaces_unlocked;
 	}
 
 	_rate_control.setIntegratorLimit(
@@ -158,6 +162,7 @@ FixedwingRateControl::vehicle_land_detected_poll()
 
 		if (_vehicle_land_detected_sub.copy(&vehicle_land_detected)) {
 			_landed = vehicle_land_detected.landed;
+			_maybe_landed = vehicle_land_detected.maybe_landed;
 		}
 	}
 }
@@ -582,6 +587,30 @@ void FixedwingRateControl::Run()
 				}
 			}
 
+			const bool indi_surfaces_enabled = _hover_surfaces_unlocked
+					&& HoverIndiAxis::eligible(_vehicle_status, _vcontrol_mode, _rates_sp, !_landed && !_maybe_landed,
+							_surface_status_time, angular_velocity.timestamp_sample);
+			const HoverIndi::Settings indi_pitch{_param_indi_p_mode.get(), _param_indi_p_k.get(), _param_indi_p_b.get(),
+						      _param_indi_p_lag.get(), _param_indi_p_dly.get()};
+			const HoverIndi::Settings indi_yaw{_param_indi_y_mode.get(), _param_indi_y_k.get(), _param_indi_y_b.get(),
+						    _param_indi_y_lag.get(), _param_indi_y_dly.get()};
+
+			if (_indi_pitch.apply(indi_pitch, indi_surfaces_enabled, angular_velocity.timestamp_sample,
+					      _rates_sp.pitch - angular_velocity.xyz[1], angular_velocity.xyz_derivative[1],
+					      _surface_pitch_unallocated, _vehicle_torque_setpoint.xyz[1])) {
+				_hover_integral.pitch.reset();
+			}
+
+			float hover_yaw_command = -_vehicle_torque_setpoint.xyz[0];
+
+			if (_indi_yaw.apply(indi_yaw, indi_surfaces_enabled, angular_velocity.timestamp_sample,
+					    _rates_sp.yaw - angular_velocity.xyz[2], angular_velocity.xyz_derivative[2],
+					    _surface_yaw_unallocated, hover_yaw_command)) {
+				_hover_integral.roll.reset();
+			}
+
+			_vehicle_torque_setpoint.xyz[0] = -hover_yaw_command;
+
 			// publish rate controller status
 			rate_ctrl_status_s rate_ctrl_status{};
 			_rate_control.getRateControlStatus(rate_ctrl_status);
@@ -601,6 +630,8 @@ void FixedwingRateControl::Run()
 
 		} else {
 			// full manual
+			_indi_pitch.reset();
+			_indi_yaw.reset();
 			_rate_control.resetIntegral();
 		}
 

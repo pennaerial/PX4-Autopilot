@@ -1,0 +1,50 @@
+module_name: mc_rate_control
+parameters:
+    - group: Hover INDI
+      definitions:
+        HINDI_R_MODE:
+            description:
+                short: Hover roll control mode
+                long: Experimental tailsitter inner loop. Shadow logs only. Active replaces rate torque in airborne hover.
+            type: enum
+            values:
+                0: Disabled
+                1: Shadow
+                2: Active
+            default: 0
+
+        HINDI_R_K:
+            description:
+                short: Hover roll rate error gain in 1/s
+            type: float
+            min: 0.1
+            max: 40
+            decimal: 2
+            default: 10
+
+        HINDI_R_B:
+            description:
+                short: Hover roll effectiveness in rad/s^2 per torque unit
+            type: float
+            min: 10
+            max: 500
+            decimal: 2
+            default: 204.5
+
+        HINDI_R_LAG:
+            description:
+                short: Hover roll command lag in ms
+            type: float
+            min: 1
+            max: 100
+            decimal: 2
+            default: 34.2
+
+        HINDI_R_DLY:
+            description:
+                short: Hover roll effective delay in ms
+            type: float
+            min: 0
+            max: 40
+            decimal: 2
+            default: 5.02

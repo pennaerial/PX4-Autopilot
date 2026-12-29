@@ -116,6 +116,7 @@ set(msg_files
 	HealthReport.msg
 	HeaterStatus.msg
 	HoverExcitation.msg
+	HoverIndiStatus.msg
 	HoverRateGains.msg
 	HoverThrustEstimate.msg
 	InputRc.msg

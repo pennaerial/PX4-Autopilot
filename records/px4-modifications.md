@@ -135,6 +135,13 @@ predate the level timeout fallback. Hardware testing remains open.
 
 ## Separate development lines
 
+On `advanced/hover-indi`, the [hover INDI controller](../src/lib/rate_control/HoverIndi.hpp)
+adds independent disabled, shadow and active modes to the motor and surface rate paths.
+It starts at `advanced/flight` revision `ac2a0e84b0`. The earlier hover inventory above
+describes the native fallback. The [crosswind test](hover-indi.md#verification)
+used a separate local integration with PR 14. See [routing and settings](hover-indi.md).
+
+
 Check the linked revisions before attributing an experiment to either maintained branch.
 
 | Source | Distinction |

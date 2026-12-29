@@ -93,6 +93,18 @@ The last column gives the next observable check. Test results are listed separat
 | Repeat takeoff | [Feasibility checker](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/navigator/MissionFeasibility/FeasibilityChecker.cpp#L314-L360) → mission progression | Compare a second takeoff after a valid landing against a second takeoff without one. Check mission acceptance separately from actual landing completion. |
 | Hover collection | [Generator](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/mc_autotune_attitude_control/mc_autotune_attitude_control.cpp) → [applied reference](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/msg/HoverExcitation.msg) → [ULog topics](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/logger/logged_topics.cpp) | Join by run ID and sequence. Compare requested, limited and total rate setpoints, clipping, gaps and stop reason. A request acknowledgement alone cannot establish that excitation was applied. |
 
+### Experimental hover INDI
+
+On `advanced/hover-indi`, trace the existing attitude target through
+[motor X](../src/modules/mc_rate_control/MulticopterRateControl.cpp) or
+[surface Y and negative X](../src/modules/fw_rate_control/FixedwingRateControl.cpp),
+then the [axis guard and command selection](../src/lib/rate_control/HoverIndiAxis.hpp).
+Compare `hover_indi_status` by axis against both torque instances and their allocation
+residuals. In shadow the selected command must equal native torque. Check resets,
+handoff steps, saturation and locked surfaces before considering any flight use.
+The [trim integration trial](hover-indi.md#verification) found brief overlap at
+front entry. Compare Commander state with direct VTOL state and delivered torque.
+
 ### Tailsitter frame checks
 
 In forward flight, airplane roll is **−body Z**, pitch is **+body Y**, and yaw is **+body X**.

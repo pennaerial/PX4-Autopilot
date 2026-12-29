@@ -39,6 +39,8 @@ px4_add_module(
 	SRCS
 		MulticopterRateControl.cpp
 		MulticopterRateControl.hpp
+	MODULE_CONFIG
+		hover_indi.yaml
 	DEPENDS
 		circuit_breaker
 		mathlib

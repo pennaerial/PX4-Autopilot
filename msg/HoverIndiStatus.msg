@@ -1,0 +1,12 @@
+uint64 timestamp
+uint64 timestamp_sample
+float32 native_command
+float32 aligned_command
+float32 candidate
+float32 command
+float32 desired_rad_s2
+float32 measured_rad_s2
+float32 blend
+uint8 axis
+uint8 mode
+bool valid

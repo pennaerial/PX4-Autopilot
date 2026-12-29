@@ -52,6 +52,7 @@ void LoggedTopics::add_default_topics()
 	add_optional_topic("airspeed_validated", 200);
 	add_optional_topic("autotune_attitude_control_status");
 	add_optional_topic("hover_excitation");
+	add_topic_multi("hover_indi_status", 0, 3);
 	add_optional_topic("hover_motor_gains");
 	add_optional_topic("hover_surface_gains");
 	add_topic_multi("battery_info", 5000, 3);

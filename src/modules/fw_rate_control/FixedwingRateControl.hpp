@@ -34,6 +34,7 @@
 #pragma once
 
 #include <lib/rate_control/rate_control.hpp>
+#include <lib/rate_control/HoverIndiAxis.hpp>
 
 #include <drivers/drv_hrt.h>
 #include <lib/mathlib/mathlib.h>
@@ -176,7 +177,23 @@ private:
 	param_t _handle_param_vt_b_stall_scl{PARAM_INVALID};
 	int32_t _param_vt_b_stall_scl{0};
 
+	HoverIndiAxis _indi_pitch{HoverIndiAxis::Pitch};
+	HoverIndiAxis _indi_yaw{HoverIndiAxis::Yaw};
+	bool _maybe_landed{true};
+	bool _hover_surfaces_unlocked{false};
+
 	DEFINE_PARAMETERS(
+		(ParamInt<px4::params::HINDI_P_MODE>) _param_indi_p_mode,
+		(ParamFloat<px4::params::HINDI_P_K>) _param_indi_p_k,
+		(ParamFloat<px4::params::HINDI_P_B>) _param_indi_p_b,
+		(ParamFloat<px4::params::HINDI_P_LAG>) _param_indi_p_lag,
+		(ParamFloat<px4::params::HINDI_P_DLY>) _param_indi_p_dly,
+		(ParamInt<px4::params::HINDI_Y_MODE>) _param_indi_y_mode,
+		(ParamFloat<px4::params::HINDI_Y_K>) _param_indi_y_k,
+		(ParamFloat<px4::params::HINDI_Y_B>) _param_indi_y_b,
+		(ParamFloat<px4::params::HINDI_Y_LAG>) _param_indi_y_lag,
+		(ParamFloat<px4::params::HINDI_Y_DLY>) _param_indi_y_dly,
+
 		(ParamFloat<px4::params::FW_ACRO_X_MAX>) _param_fw_acro_x_max,
 		(ParamFloat<px4::params::FW_ACRO_Y_MAX>) _param_fw_acro_y_max,
 		(ParamFloat<px4::params::FW_ACRO_Z_MAX>) _param_fw_acro_z_max,
