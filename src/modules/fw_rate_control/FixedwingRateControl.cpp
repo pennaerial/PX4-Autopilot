@@ -171,14 +171,13 @@ float FixedwingRateControl::backTransitionPitchTrim()
 		return 0.f;
 	}
 
-	vehicle_attitude_s attitude{};
 	vtol_vehicle_status_s vtol_status{};
 
-	if (!_vehicle_attitude_sub.copy(&attitude) || !_vtol_vehicle_status_sub.copy(&vtol_status)) {
+	if (!_vtol_vehicle_status_sub.copy(&vtol_status)) {
 		return 0.f;
 	}
 
-	return back_transition::additivePitchTrim(trim, _param_vt_b_add_fade.get(), attitude, _rates_sp,
+	return back_transition::additivePitchTrim(trim, _param_vt_b_add_fade.get(), _trim_attitude, _rates_sp,
 			vtol_status, _vehicle_status, _vcontrol_mode, hrt_absolute_time());
 }
 
@@ -514,12 +513,11 @@ void FixedwingRateControl::Run()
 			// Fade the trims with attitude outside fixed-wing mode: full with the nose horizontal, zero with it
 			// vertical, so they change smoothly through the transitions instead of stepping at a mode switch.
 			if (_vehicle_status.is_vtol_tailsitter) {
-				vehicle_attitude_s att;
+				if (_vehicle_attitude_sub.update(&_trim_attitude)) {
+					const auto &q = _trim_attitude.q;
 
-				if (_vehicle_attitude_sub.update(&att)) {
 					// attitude is in the hover frame: tilt 0 = nose up (hover), 90 deg = nose horizontal
-					const float cos_tilt = math::constrain(att.q[0] * att.q[0] - att.q[1] * att.q[1]
-									       - att.q[2] * att.q[2] + att.q[3] * att.q[3], -1.f, 1.f);
+					const float cos_tilt = math::constrain(q[0] * q[0] - q[1] * q[1] - q[2] * q[2] + q[3] * q[3], -1.f, 1.f);
 					_tailsitter_trim_scale = sinf(math::min(acosf(cos_tilt), M_PI_2_F));
 				}
 

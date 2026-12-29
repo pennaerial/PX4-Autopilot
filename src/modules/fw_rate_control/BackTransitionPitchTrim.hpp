@@ -22,16 +22,22 @@ inline float additivePitchTrim(float trim, float fade_deg, const vehicle_attitud
 	constexpr float max_fade_deg = 85.f;
 	constexpr float max_norm_error = 0.01f;
 	constexpr hrt_abstime max_sample_age = 100_ms;
+	constexpr hrt_abstime max_commander_age = 1_s;
 	constexpr hrt_abstime max_vtol_status_age = 1500_ms;
 
+	const auto is_fresh = [now](hrt_abstime timestamp, hrt_abstime max_age) {
+		return timestamp != 0 && timestamp <= now && now - timestamp <= max_age;
+	};
+
 	if (!(trim > 0.f && trim <= max_trim && fade_deg >= min_fade_deg && fade_deg <= max_fade_deg)
+	    || !is_fresh(status.timestamp, max_commander_age) || !is_fresh(mode.timestamp, max_commander_age)
+	    || status.arming_state != vehicle_status_s::ARMING_STATE_ARMED
 	    || !mode.flag_armed || !mode.flag_control_attitude_enabled || !mode.flag_control_rates_enabled
 	    || status.failsafe || !status.is_vtol_tailsitter || !status.in_transition_mode || status.in_transition_to_fw
 	    || vtol_status.vehicle_vtol_state != vtol_vehicle_status_s::VEHICLE_VTOL_STATE_TRANSITION_TO_MC
-	    || vtol_status.fixed_wing_system_failure || !vtol_status.timestamp
-	    || now - vtol_status.timestamp > max_vtol_status_age
-	    || rates_sp.reset_integral || !rates_sp.timestamp || now - rates_sp.timestamp > max_sample_age
-	    || !attitude.timestamp_sample || now - attitude.timestamp_sample > max_sample_age) {
+	    || vtol_status.fixed_wing_system_failure || !is_fresh(vtol_status.timestamp, max_vtol_status_age)
+	    || rates_sp.reset_integral || !is_fresh(rates_sp.timestamp, max_sample_age)
+	    || !is_fresh(attitude.timestamp_sample, max_sample_age)) {
 		return 0.f;
 	}
 

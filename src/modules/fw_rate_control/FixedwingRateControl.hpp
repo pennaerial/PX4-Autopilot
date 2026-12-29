@@ -115,6 +115,7 @@ private:
 	uORB::Subscription _vtol_vehicle_status_sub{ORB_ID(vtol_vehicle_status)};
 	uORB::Subscription _vehicle_attitude_sub{ORB_ID(vehicle_attitude)};
 
+	vehicle_attitude_s _trim_attitude{};
 	float _tailsitter_trim_scale{1.f}; ///< fixed-wing trim fade for tailsitters: 0 nose vertical (hover), 1 nose horizontal
 
 	uORB::SubscriptionMultiArray<control_allocator_status_s, 2> _control_allocator_status_subs{ORB_ID::control_allocator_status};

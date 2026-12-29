@@ -162,6 +162,59 @@ TEST_F(TailsitterFrame, ConventionalFixedWingKeepsBodyAxes)
 	expectAxes(controller._R, {1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f});
 }
 
+TEST_F(TailsitterFrame, BothTrimsKeepTheSameAttitudeUntilTheNextRateCycle)
+{
+	FixedwingRateControl controller(true);
+	uORB::Publication<vtol_vehicle_status_s> vtol_pub{ORB_ID(vtol_vehicle_status)};
+	uORB::Publication<vehicle_rates_setpoint_s> rates_sp_pub{ORB_ID(vehicle_rates_setpoint)};
+	uORB::Subscription torque_sub{ORB_ID(vehicle_torque_setpoint_virtual_fw)};
+	status.vehicle_type = vehicle_status_s::VEHICLE_TYPE_ROTARY_WING;
+	status.in_transition_mode = true;
+	status.arming_state = vehicle_status_s::ARMING_STATE_ARMED;
+	mode.flag_armed = true;
+	publishState();
+
+	vtol_vehicle_status_s vtol{};
+	vtol.vehicle_vtol_state = vtol_vehicle_status_s::VEHICLE_VTOL_STATE_TRANSITION_TO_MC;
+	vehicle_rates_setpoint_s rates_sp{};
+	vehicle_attitude_s attitude{};
+	vtol.timestamp = rates_sp.timestamp = attitude.timestamp = attitude.timestamp_sample = hrt_absolute_time();
+	level_north.copyTo(attitude.q);
+	ASSERT_TRUE(vtol_pub.publish(vtol));
+	ASSERT_TRUE(rates_sp_pub.publish(rates_sp));
+	ASSERT_TRUE(attitude_pub.publish(attitude));
+
+	const auto step_rate_control = [&]() {
+		vehicle_angular_velocity_s gyro{};
+		gyro.timestamp = gyro.timestamp_sample = hrt_absolute_time();
+		ASSERT_TRUE(gyro_pub.publish(gyro));
+		controller.Run();
+		controller.ScheduleClear();
+	};
+
+	step_rate_control();
+	controller._landed = false;
+	controller._param_vt_b_add_trim.set(0.2f);
+	controller._param_vt_b_add_fade.set(45.f);
+	step_rate_control();
+	vehicle_torque_setpoint_s torque{};
+	ASSERT_TRUE(torque_sub.update(&torque));
+	EXPECT_NEAR(controller._tailsitter_trim_scale, 1.f, tolerance);
+	ASSERT_NEAR(torque.xyz[1], 0.2f, tolerance);
+
+	const float hover_pitch_rad = math::radians(-22.5f);
+	attitude.timestamp = attitude.timestamp_sample = hrt_absolute_time();
+	Quatf{Eulerf{0.f, hover_pitch_rad, 0.f}}.copyTo(attitude.q);
+	ASSERT_TRUE(attitude_pub.publish(attitude));
+	EXPECT_NEAR(controller.backTransitionPitchTrim(), 0.2f, tolerance);
+	EXPECT_TRUE(controller._vehicle_attitude_sub.updated());
+
+	step_rate_control();
+	ASSERT_TRUE(torque_sub.update(&torque));
+	EXPECT_NEAR(controller._tailsitter_trim_scale, sinf(-hover_pitch_rad), tolerance);
+	EXPECT_NEAR(torque.xyz[1], 0.1f, tolerance);
+}
+
 TEST_F(TailsitterFrame, GyroAndRateCommandsFollowAirplaneGainsInBodyCoordinates)
 {
 	FixedwingRateControl controller(true);

@@ -17,6 +17,8 @@ protected:
 	void SetUp() override
 	{
 		attitude.timestamp_sample = rates.timestamp = vtol.timestamp = now;
+		status.timestamp = mode.timestamp = now;
+		status.arming_state = vehicle_status_s::ARMING_STATE_ARMED;
 		status.is_vtol_tailsitter = status.in_transition_mode = true;
 		mode.flag_armed = mode.flag_control_attitude_enabled = mode.flag_control_rates_enabled = true;
 		vtol.vehicle_vtol_state = vtol_vehicle_status_s::VEHICLE_VTOL_STATE_TRANSITION_TO_MC;
@@ -100,6 +102,32 @@ TEST_F(BackTransitionPitchTrim, RequiresFreshAttitudeAndRateTarget)
 
 	rates.reset_integral = true;
 	EXPECT_FLOAT_EQ(output(), 0.f);
+}
+
+TEST_F(BackTransitionPitchTrim, RequiresFreshCommanderMessagesIndependently)
+{
+	for (auto timestamp : {&status.timestamp, &mode.timestamp}) {
+		*timestamp = now - 1_s;
+		EXPECT_FLOAT_EQ(output(), 0.2f);
+
+		for (hrt_abstime invalid : {hrt_abstime{0}, now - 1_s - 1_us, now + 1_us}) {
+			*timestamp = invalid;
+			EXPECT_FLOAT_EQ(output(), 0.f);
+			*timestamp = now;
+			EXPECT_FLOAT_EQ(output(), 0.2f);
+		}
+	}
+}
+
+TEST_F(BackTransitionPitchTrim, RequiresBothCommanderMessagesToReportArmed)
+{
+	status.arming_state = vehicle_status_s::ARMING_STATE_DISARMED;
+	EXPECT_FLOAT_EQ(output(), 0.f);
+	mode.flag_armed = false;
+	status.arming_state = vehicle_status_s::ARMING_STATE_ARMED;
+	EXPECT_FLOAT_EQ(output(), 0.f);
+	mode.flag_armed = true;
+	EXPECT_FLOAT_EQ(output(), 0.2f);
 }
 
 TEST_F(BackTransitionPitchTrim, DisengagesOnAbortBeforeCommanderUpdate)
