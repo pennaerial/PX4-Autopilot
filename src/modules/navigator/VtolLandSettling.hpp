@@ -106,7 +106,7 @@ public:
 	}
 
 	Result update(uint64_t now, const vehicle_global_position_s &global, const vehicle_local_position_s &local,
-		      float distance_m)
+		      float distance_m, uint64_t turn_deadline_us = 0)
 	{
 		if (!_timed_out) {
 			if (_attempt_start == 0 || now < _attempt_start) {
@@ -118,7 +118,7 @@ public:
 				return Result::Settled;
 			}
 
-			if (now - _attempt_start < _limits.timeout_us) {
+			if (now - _attempt_start < _limits.timeout_us || now < turn_deadline_us) {
 				return Result::Waiting;
 			}
 

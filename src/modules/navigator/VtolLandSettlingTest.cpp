@@ -56,6 +56,23 @@ protected:
 	}
 };
 
+TEST_F(VtolLandSettlingTest, TurnDefersFallbackOnlyUntilItsFixedDeadline)
+{
+	gate.start({1.f, 0.5f, 100000, 200000});
+	EXPECT_FALSE(sample(1000000));
+	ASSERT_TRUE(sample(1100000));
+	const uint64_t deadline_us = 2100000;
+	local.vx = 0.6f;
+	global.timestamp_sample = local.timestamp_sample = 1300000;
+	EXPECT_EQ(gate.update(1300000, global, local, 0.5f, deadline_us), Result::Waiting);
+	global.timestamp_sample = local.timestamp_sample = deadline_us;
+	EXPECT_EQ(gate.update(deadline_us, global, local, 1.2f, deadline_us), Result::LevelApproach);
+	EXPECT_TRUE(gate.timedOut());
+	EXPECT_EQ(gate.update(deadline_us + 300000, global, local, 0.5f), Result::LevelApproach);
+	global.timestamp_sample = local.timestamp_sample = deadline_us + 400000;
+	EXPECT_EQ(gate.update(deadline_us + 400000, global, local, 0.5f), Result::PadReachedAfterTimeout);
+}
+
 TEST_F(VtolLandSettlingTest, RequiresContinuousPositionAndSpeed)
 {
 	EXPECT_FALSE(sample(100000, 114.f));

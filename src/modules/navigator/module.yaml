@@ -1,0 +1,41 @@
+module_name: Navigator
+parameters:
+    - group: Mission
+      definitions:
+        MIS_DOCK_YAW:
+            description:
+                short: Point tailsitter payload dock toward pad center
+                long: |
+                    One bounded hover turn before vertical VTOL Land options 2 and 3
+                    in an automatic mission. Does not apply to RTL or precision land.
+                    The dock faces opposite the upright heading. Leave disabled
+                    for other mounts. Set before mission start.
+            type: enum
+            values:
+                0: Disabled
+                1: Align in settled hover and hold
+            default: 0
+        MIS_DOCK_N:
+            description:
+                short: Pad center north of VTOL Land point
+                long: |
+                    Signed north offset for dock orientation only.
+                    Use zero when targeting the pad center.
+            type: float
+            unit: m
+            min: -1.22
+            max: 1.22
+            decimal: 2
+            default: 0.0
+        MIS_DOCK_E:
+            description:
+                short: Pad center east of VTOL Land point
+                long: |
+                    Signed east offset for dock orientation only.
+                    Use zero when targeting the pad center.
+            type: float
+            unit: m
+            min: -1.22
+            max: 1.22
+            decimal: 2
+            default: 0.0

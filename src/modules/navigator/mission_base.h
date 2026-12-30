@@ -57,6 +57,7 @@
 
 #include "mission_block.h"
 #include "VtolLandSettling.hpp"
+#include "InwardDockYaw.hpp"
 #include "navigation.h"
 
 using namespace time_literals;
@@ -350,6 +351,9 @@ protected:
 	uORB::Publication<mission_s> _mission_pub{ORB_ID(mission)}; /**< Mission publication*/
 private:
 	bool activeItemComplete();
+	bool dockYawPermitted();
+	void updateDockYaw(bool position_settled, hrt_abstime now_us);
+	InwardDockYaw _dock_yaw;
 	VtolLandSettling _vtol_land_settling;
 
 	/**
@@ -496,6 +500,9 @@ private:
 		(ParamFloat<px4::params::MIS_VT_LND_VEL>) _param_mis_vt_lnd_vel,
 		(ParamFloat<px4::params::MIS_VT_LND_T>) _param_mis_vt_lnd_t,
 		(ParamFloat<px4::params::MIS_VT_LND_TOUT>) _param_mis_vt_lnd_tout,
+		(ParamInt<px4::params::MIS_DOCK_YAW>) _param_mis_dock_yaw,
+		(ParamFloat<px4::params::MIS_DOCK_N>) _param_mis_dock_n,
+		(ParamFloat<px4::params::MIS_DOCK_E>) _param_mis_dock_e,
 		(ParamInt<px4::params::MIS_MNT_YAW_CTL>) _param_mis_mnt_yaw_ctl
 	)
 
