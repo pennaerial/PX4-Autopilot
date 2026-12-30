@@ -142,6 +142,19 @@ handoff after timeout. The Pixhawk Advanced and ARK VTOL packages built at
 [`7cc8f1d5a9`](https://github.com/pennaerial/PX4-Autopilot/commit/7cc8f1d5a988dc860650a9637b0c67c121c8c7c9)
 predate the level timeout fallback. Hardware testing remains open.
 
+### Inward-facing payload dock
+
+[Navigator](../src/modules/navigator/mission_base.cpp) can aim the payload side
+toward a surveyed pad center before a vertical VTOL Land. The
+[parameter](../src/modules/navigator/module.yaml) `MIS_DOCK_YAW` defaults to 0.
+Only value 1 enables the [single hover turn](../src/modules/navigator/InwardDockYaw.hpp).
+The landing point stays fixed. This is independent of back-transition steering.
+
+See [setup, limitations and measured results](inward-dock.md) and the
+[signal path](aircraft-behavior-map.md#inward-dock-alignment). Verification covers
+the PR build and unit tests, plus straight-approach SITL on a separate
+trim-compatible base. Hardware validation remains open.
+
 ### Identification and hardware
 
 - **Hover data collection.** [MC AutoTune](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/mc_autotune_attitude_control/mc_autotune_attitude_control.cpp)

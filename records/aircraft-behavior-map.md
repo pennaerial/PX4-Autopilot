@@ -61,6 +61,35 @@ from the earlier timeout tests. The [recorded Flight 198 route](vtol-land-update
 triggered a simulated geofence before the correction phase. The synthetic comparison route
 exercises the correction under different conditions.
 
+### Inward dock alignment
+
+Follow [Navigator](../src/modules/navigator/mission_base.cpp) from the temporary
+correction waypoint through `activeItemComplete()` to the original VTOL Land.
+With [dock alignment](inward-dock.md) enabled, check these signals in order.
+
+1. Verify `vehicle_status` shows an armed tailsitter in multicopter mission mode.
+   Check the mission and sequence, ROI, precision landing and failsafe state.
+   [Eligibility](../src/modules/navigator/InwardDockYaw.hpp) excludes RTL.
+2. After the position dwell, compare the global N/E displacement from the landing
+   waypoint against the center offsets. The dock points opposite upright body X.
+   A finite `position_setpoint_triplet.current.yaw` on the correction waypoint
+   requests **upright heading**, in radians clockwise from north. Add 180° and
+   wrap to obtain the modeled dock bearing. Check `vehicle_local_position.heading`
+   separately. Wind alone can rotate the aircraft.
+3. The [heading dwell](../src/modules/navigator/TransitionHeadingSettling.hpp)
+   needs simultaneous position evidence. Losing it resets the dwell. The
+   [position gate](../src/modules/navigator/VtolLandSettling.hpp) may defer its
+   timeout fallback during a turn. Its original timer continues running.
+   Measure first command to LAND and inspect all estimator reset counters.
+4. On success, LAND inherits the same bearing. Check that the target coordinates
+   stay fixed and that the dock logic never retargets in descent. On a canceled
+   turn, check that the finite request clears. After a position timeout outside
+   the radius the normal level approach can continue until the aircraft returns.
+
+Compare [flight cases and tests](inward-dock.md#verification) before attributing
+a delay to yaw. Separate the time spent reaching the pad from the extra time
+spent waiting for a turn.
+
 ### Open check for horizontal touchdown
 
 The [VTOL detector](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/land_detector/VtolLandDetector.cpp#L55-L72) returns
