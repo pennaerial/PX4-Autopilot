@@ -22,7 +22,7 @@ public:
 	}
 
 	void start(uint32_t mission_id, int32_t sequence, float center_north_m, float center_east_m,
-		   float touchdown_altitude_amsl_m, float pad_bearing_deg, int32_t maximum_turn_deg)
+		   float touchdown_altitude_amsl_m, float pad_bearing_deg, int32_t maximum_turn_deg, float no_turn_radius_m)
 	{
 		*this = InwardDockYaw{};
 		_mission_id = mission_id;
@@ -34,7 +34,9 @@ public:
 		constexpr float radians_per_degree = 0.01745329252f;
 		_pad_bearing_rad = pad_bearing_deg * radians_per_degree;
 		_maximum_turn_deg = maximum_turn_deg;
+		_no_turn_radius_m = no_turn_radius_m;
 		_active = maximum_turn_deg > 0 && maximum_turn_deg <= 180
+			  && no_turn_radius_m >= 0.f && no_turn_radius_m <= DockClearance::pad_half_side_m
 			  && std::isfinite(touchdown_altitude_amsl_m) && fabsf(pad_bearing_deg) <= 180.f
 			  && fabsf(center_north_m) <= maximum_center_component_m && fabsf(center_east_m) <= maximum_center_component_m;
 	}
@@ -105,10 +107,13 @@ public:
 		constexpr float dwell_s = 0.5f;
 		const bool stable = position_settled && speed_m_s <= stable_horizontal_m_s
 				    && fabsf(local.vz) <= stable_vertical_m_s && tilt_cosine >= start_tilt_cosine;
-		const DockClearance pad(aircraft_north_m - _center_north_m, aircraft_east_m - _center_east_m, _pad_bearing_rad);
+		const float north_from_center_m = aircraft_north_m - _center_north_m;
+		const float east_from_center_m = aircraft_east_m - _center_east_m;
+		const DockClearance pad(north_from_center_m, east_from_center_m, _pad_bearing_rad);
 
 		if (!_turn_deadline_us) {
-			if (now_us - _started_us >= position_wait_us || pad.fits(local.heading)) {
+			if (now_us - _started_us >= position_wait_us
+			    || hypotf(north_from_center_m, east_from_center_m) <= _no_turn_radius_m) {
 				cancel();
 				return;
 			}
@@ -158,6 +163,7 @@ private:
 	float _touchdown_altitude_amsl_m{NAN};
 	float _target_rad{NAN};
 	float _pad_bearing_rad{0.f};
+	float _no_turn_radius_m{0.f};
 	uint8_t _heading_reset{0};
 	uint8_t _position_reset{0};
 	uint8_t _altitude_reset{0};

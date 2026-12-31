@@ -144,22 +144,20 @@ predate the level timeout fallback. Hardware testing remains open.
 
 ### Inward-facing payload dock
 
-[Navigator](../src/modules/navigator/mission_base.cpp) leaves a usable heading
-alone. In an armed tailsitter Auto Mission with VTOL Land option 2 or 3, it can
-ask for one [clearance correction](../src/modules/navigator/DockClearance.hpp)
-after position and attitude settle. The landing waypoint and back-transition
-steering stay unchanged.
+[Navigator](../src/modules/navigator/mission_base.cpp) can request one
+inward turn in settled hover during an armed tailsitter Auto Mission with
+VTOL Land option 2 or 3. The waypoint and back-transition steering stay
+unchanged. [Parameters](../src/modules/navigator/module.yaml) default to
+`MIS_DOCK_YAW=0` (off), `MIS_DOCK_RAD=0.25` m, `MIS_DOCK_TURN=90` degrees,
+and zero north, east and pad bearing offsets.
 
-The [mission parameters](../src/modules/navigator/module.yaml) default to
-`MIS_DOCK_YAW=0` (disabled), `MIS_DOCK_TURN=90` degrees, and zero north,
-east and pad bearing offsets. When enabled, a cap up to 180° permits a larger
-turn only if the smaller candidates fail and hover has stabilized.
-[Abort and timeout guards](../src/modules/navigator/InwardDockYaw.hpp) give
-control back to the ordinary landing logic. The comparison uses the specific
-8 ft square pad and payload geometry in the [setup and tests](inward-dock.md).
-See the [control path](aircraft-behavior-map.md#inward-dock-alignment) for
-log signals and limits. Board builds and simulator evidence are separate.
-Flight and post-contact stability remain unverified.
+Outside the radius, [target selection](../src/modules/navigator/DockClearance.hpp)
+aims inward within the turn cap and checks both footprints. [Abort and timeout
+guards](../src/modules/navigator/InwardDockYaw.hpp) return control to the
+ordinary landing logic. See [setup and tests](inward-dock.md) for the 8 ft
+pad geometry, radius examples and separate board and simulation evidence.
+The [control path](aircraft-behavior-map.md#inward-dock-alignment) lists
+the signals to inspect. Flight and post-contact stability remain unverified.
 
 ### Identification and hardware
 

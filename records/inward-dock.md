@@ -1,10 +1,10 @@
-# Tailsitter dock clearance before landing
+# Inward dock alignment before landing
 
-**Leave a usable heading alone.** When a tailsitter is near an edge and the
-aircraft or rover footprint would crowd it, Navigator can request one turn
-toward the inside of the pad. It waits for stable hover first. The feature
-defaults off. It changes only the requested yaw. The normal landing waypoint,
-back-transition, position controller and rover path planner stay in place.
+**Navigator can aim the dock toward the pad center once the aircraft settles
+outside a configurable radius.** It can request one turn in hover, even if
+the current heading already leaves room for the rover. The feature defaults
+off. The normal landing waypoint, back-transition, position controller and
+rover planner stay in place.
 
 ## Setup
 
@@ -15,6 +15,7 @@ before the mission. They apply to every eligible landing in the mission.
 | Parameter | Default | Meaning |
 |---|---:|---|
 | `MIS_DOCK_YAW` | 0 | Set to 1 to enable. All other values keep ordinary yaw behavior. |
+| `MIS_DOCK_RAD` | 0.25 m | Horizontal radius around the surveyed center. A turn requires a distance strictly greater than this setting. Range 0–1.2192 m (4 ft). |
 | `MIS_DOCK_TURN` | 90° | Maximum requested change from the measured heading when choosing a target. Integer 0–180°. Zero prevents a correction. |
 | `MIS_DOCK_AZ` | 0° | Bearing of any pad edge, clockwise from true north, in −180° to 180°. Zero means the edges run north–south and east–west. |
 | `MIS_DOCK_N` | 0 m | Signed distance north from the landing waypoint to the surveyed center. |
@@ -25,10 +26,28 @@ of center, N is **+0.90 m**. These offsets describe the survey. They do not
 move the aircraft or encode the expected wind drift. Pad rotation only affects
 the clearance calculation. N and E always use geographic north and east.
 
-**Example.** With a 90° cap, a blocked pose needing 145° gets no additional
-yaw command. With a 180° cap, the same pose can request 145° once the aircraft
-settles. The cap limits the requested angle at selection. It cannot limit yaw
-from the wind, controller overshoot or motion before and after the request.
+### Choosing the radius
+
+With `MIS_DOCK_YAW=1`, enter the radius in meters before the mission.
+
+| Desired behavior | `MIS_DOCK_RAD` |
+|---|---:|
+| Try at every nonzero offset | 0 |
+| Leave the inner 25 cm alone | 0.25 |
+| Try only beyond 2 ft | 0.6096 |
+| Try only beyond 4 ft | 1.2192 |
+
+At the exact center there is no inward direction. With a zero radius even
+small position noise can produce a large change in the desired heading.
+At 4 ft, only the portions of the square beyond the inscribed circle and
+positions outside the pad can trigger consideration. The fit checks still
+apply. Use `MIS_DOCK_YAW=0` to switch the feature off.
+
+The radius controls **when** to consider a turn. The turn cap controls
+**how far** the requested heading may change at selection. If the inward
+heading is 140° away and the cap is 90°, Navigator tries 90° first. With a
+180° cap it can request all 140°. Wind and overshoot can move the aircraft
+beyond a requested angle. The cap does not set yaw rate.
 
 ## Decision in hover
 
@@ -36,25 +55,31 @@ from the wind, controller overshoot or motion before and after the request.
    waits for normal position settling. Only armed, airborne tailsitters in
    multicopter Auto Mission qualify. Skip RTL, failsafe, transition, precision
    landing, active ROI and conflicting resume alignment.
-2. **Check current clearance.** Use the estimated position relative to pad
-   center and the current upright heading. If the aircraft and the release
-   position both fit, return to ordinary yaw immediately. This also applies if
-   the aircraft moves back into a usable position while waiting.
+2. **Check the radius.** Use the horizontal position estimate in hover as
+   the projected vertical touchdown point. Subtract the surveyed center
+   offsets from the aircraft's north and east displacement from the waypoint.
+   Compare the length of that vector with `MIS_DOCK_RAD`. At or inside the
+   radius, skip immediately. Returning inside while waiting also ends the
+   attempt. The vehicle can keep correcting its position or drift in descent,
+   so final touchdown distance can differ substantially.
 3. **Wait for stable hover.** Allow up to 4 s after the first settled sample.
    Require position dwell, horizontal speed ≤0.15 m/s, vertical speed ≤0.20 m/s,
    tilt ≤10° and heading rate ≤10°/s for 0.5 s. No new turn starts below 4 m
    above planned touchdown altitude. A gust can subside during this window.
-4. **Try the smallest correction first.** Search both directions in 5° steps
-   through the cap, checking the exact cap even between steps. Require
-   improved alignment toward center and room for both footprints. Break a tie
-   toward center. Skip if no candidate fits. A 180° cap permits at most
-   72 candidates, evaluated once. The search never runs the rover planner.
+4. **Aim inward within the cap.** The aircraft body X axis points away
+   from center when the dock faces center. Limit the shortest heading change
+   to `MIS_DOCK_TURN`. Require better inward alignment and edge clearance.
+   If the preferred target fails and the current pose fits, leave it alone.
+   If both fail, try both directions in 5° steps through the exact cap.
+   Take the smallest feasible improvement, breaking ties toward center.
+   At most 72 fallback candidates are checked once. If none fits, skip.
 5. **Hold one heading.** Allow up to 11 s. Drop the command if position
    settling is lost, the target no longer fits, tilt exceeds 15°, horizontal or
    vertical speed exceeds 0.50 m/s, or the deadline expires. A successful
    handoff needs another stable 0.5 s with the measured pose fitting, heading
    error below 10° and rate ≤10°/s. LAND inherits only a completed heading.
-   No second turn or new dock target is requested during descent.
+   Once a turn starts, crossing the radius alone cannot interrupt it or
+   change the target. No new dock target is requested during descent.
 
 [Estimator and state checks](../src/modules/navigator/InwardDockYaw.hpp)
 cancel on invalid data, a sample more than 250 ms old, a relevant estimator
@@ -91,7 +116,7 @@ by turning alone. The payload must replan from the landed pose.
 
 The [dock tests](../src/modules/navigator/InwardDockYawTest.cpp) include a
 20,736-case geometry sweep, rotated pads, headings near ±180°, a non-grid cap,
-a full half-turn, gust recovery, cancellation, stale input and estimator resets.
+a full half-turn, radius boundaries, gust recovery, cancellation, stale input and estimator resets.
 The [landing tests](../src/modules/navigator/VtolLandSettlingTest.cpp) cover
 position fallback. To rerun with a configured PX4 test tree, use
 
@@ -101,16 +126,16 @@ ctest --test-dir build/px4_sitl_test --output-on-failure -R '^unit-(InwardDockYa
 ```
 
 On the PR base `ee138e2c1d` plus these changes, the four suites passed
-38 tests. The full `px4_sitl_default` build succeeded. Both board profiles
+42 tests. The full `px4_sitl_default` build succeeded. Both board profiles
 linked and packaged with Arm GNU 13.2.Rel1. The local ARK FPV VTOL image used
-1,771,884 of 1,835,008 bytes. Pixhawk FMUv6C Advanced used 1,908,064 of
+1,772,228 of 1,835,008 bytes. Pixhawk FMUv6C Advanced used 1,908,368 of
 1,966,080 bytes. Both linkers warned about an RWX load segment. Builds do
 not establish CPU timing, flight readiness or hardware performance.
 
 ### Straight approach
 
-The flight simulations use the revised Navigator on a separate local Apollo
-XI build, `914045a24b`, because the supplied run 05 settings require both
+These flights used the revised Navigator on a separate local Apollo
+XI build, `246dd22766`, because the supplied run 05 settings require both
 additive trim parameters from [PR 14](https://github.com/pennaerial/PX4-Autopilot/pull/14).
 The PR does not contain those trim changes. The combination with the target
 branch’s newer back-transition steering still needs flight simulation.
@@ -118,33 +143,45 @@ branch’s newer back-transition steering still needs flight simulation.
 Mission 2755479958 used the saved straight 30 m approach and VTOL Land
 option 3. The continuous-extended simulator was at `1947ac4cfc`. The same
 waypoint served every flight. Survey offsets deliberately moved the virtual
-pad under it. One row is one simulated flight. The turn column gives the
+pad under it. Each row is a separate simulation. The turn column gives the
 requested change from the measured heading. Miss is distance from the
 waypoint at first contact. Routes count the four possible waiting corners in
 the unchanged v4 planner, with A parking before B approaches.
 
-| Wind toward 106° | Waypoint relative to pad | Cap | Turn | Miss [cm] | Tilt | Both routes |
-|---|---|---:|---:|---:|---:|---:|
-| Calm | 0.90 m south | 180° | 145° | 1.62 | 2.24° | 4/4 |
-| Calm | 0.90 m south | 90° | None | 1.25 | 2.21° | 0/4 |
-| Calm | Center | 180° | None | 2.39 | 2.23° | 4/4 |
-| 5 kn steady | 0.50 m east-southeast | 180° | None | 2.14 | 13.9° | 4/4 |
-| 5 kn with a 15 mph peak | 0.96 m southeast | 180° | None | 1.32 | 13.9° | 0/4 |
-| 15 mph steady | 0.96 m southeast | 180° | None | 34.8 | 35.9° | Contact rejected |
+| Waypoint relative to pad and weather | Radius [m] | Cap | Turn | Miss [cm] | Tilt | Both routes |
+|---|---:|---:|---:|---:|---:|---:|
+| Center, calm | 0 | 180° | 32.9° | 1.39 | 2.20° | 4/4 |
+| Center, calm | 0.6096 | 180° | None | 1.75 | 2.21° | 4/4 |
+| Center, calm | 0.25 | 180° | None | 1.25 | 2.23° | 4/4 |
+| 0.90 m south, calm | 0.25 | 180° | 155.7° | 0.87 | 2.21° | 4/4 |
+| 0.90 m south, calm | 0.25 | 90° | None | 1.25 | 2.19° | 0/4 |
+| 0.90 m south, calm | 0.6096 | 180° | 155.6° | 1.62 | 2.24° | 4/4 |
+| 0.96 m southeast, 15 mph peak | 0.25 | 180° | None | 1.32 | 13.85° | 0/4 |
+| 0.96 m southeast, 15 mph steady | 0.25 | 180° | None | 32.00 | 35.85° | Contact rejected |
 
-The first two rows isolate the cap. The 145° request lasted 4.65 s before
-LAND. The dock faced 346° at touchdown and the release disk cleared the edge
-by 488 mm. At 90° the aircraft landed with the disk extending 37 mm past
-the edge. The centered control skipped the turn and kept both routes.
+With zero radius, a measured offset of about 34 mm at target selection
+produced a 33° turn and a 2.15 s wait before LAND. At the same centered
+waypoint, both larger radii skipped the turn. All three touched down within
+2 cm of the waypoint. This illustrates why a small no-turn radius is useful.
 
-**Wind remains a limitation.** The 4 s pulse peaked 1.38 s after LAND began.
-The aircraft reached the waypoint, yet the release disk crossed the edge by
-43 mm. Sustained 15 mph (6.71 m/s) exceeded the simulator's 15° contact
-criterion. No windy flight demonstrated a large turn. Recovery after a lull
-is covered by unit tests. These cases give no wind rating or success rate.
+The two south cases at 0.25 m radius isolate the cap. With a 180° cap
+Navigator requested a 156° change and handed the target to LAND after
+4.85 s. The dock faced 356° at touchdown. With a 90° cap, no allowed
+heading fit, so Navigator skipped the turn. The release disk extended
+33 mm beyond the pad edge. Restoring the 180° cap with a 2 ft radius
+allowed the turn at an estimated distance of 0.879 m. Both paths were
+available again.
+
+**Wind remains a limitation.** The gust case used 5 kn toward 106° with a
+4 s pulse to 15 mph (6.71 m/s). The pulse peaked 1.31 s after LAND began.
+Contact was accepted but the release disk extended 43 mm beyond the edge.
+Sustained 15 mph exceeded the simulator's 15° contact criterion. Neither
+wind case commanded a turn.
+Recovery after a lull is covered by a unit test. These
+individual cases give no wind rating or success rate.
 
 The simulator arrests motion on accepted contact. It cannot establish
-tip resistance, latch alignment, safe release, or reliable driving. Confirm
+tip resistance, latch alignment, safe release or reliable driving. Confirm
 the survey, estimator accuracy and physical stability independently. Recheck
 the geometry if the aircraft, dock or rover dimensions change. The local
 study is `2026-12-30-dock-clearance`. Raw logs remain local.

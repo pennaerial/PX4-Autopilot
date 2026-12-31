@@ -7,6 +7,7 @@
 class DockClearance
 {
 public:
+	static constexpr float pad_half_side_m = 1.2192f;
 	static constexpr float heading_tolerance_rad = 0.174533f;
 
 	DockClearance(float north_m, float east_m, float pad_bearing_rad) :
@@ -25,13 +26,26 @@ public:
 
 	float correctionRad(float heading_rad, int32_t maximum_turn_deg) const
 	{
-		if (maximum_turn_deg <= 0 || maximum_turn_deg > 180 || !(fabsf(heading_rad) <= M_PI_F) || fits(heading_rad)) {
+		if (maximum_turn_deg <= 0 || maximum_turn_deg > 180 || !(fabsf(heading_rad) <= M_PI_F)
+		    || !(hypotf(_forward_m, _right_m) > 0.f)) {
 			return NAN;
 		}
 
 		constexpr int step_deg = 5;
 		constexpr float radians_per_degree = 0.01745329252f;
+		const float maximum_turn_rad = maximum_turn_deg * radians_per_degree;
+		const float inward_dock_body_heading_rad = atan2f(_right_m, _forward_m) + _pad_bearing_rad;
+		const float turn_rad = matrix::wrap_pi(inward_dock_body_heading_rad - heading_rad);
+		const float preferred_rad = matrix::wrap_pi(heading_rad + fmaxf(-maximum_turn_rad, fminf(maximum_turn_rad, turn_rad)));
 		const float initial_projection_m = outwardProjectionM(heading_rad);
+
+		if (usable(preferred_rad, initial_projection_m)) {
+			return preferred_rad;
+		}
+
+		if (fits(heading_rad)) {
+			return NAN;
+		}
 
 		for (int previous_deg = 0; previous_deg < maximum_turn_deg; previous_deg += step_deg) {
 			const int next_deg = previous_deg + step_deg;
@@ -68,7 +82,6 @@ private:
 
 	float clearanceM(float heading_rad) const
 	{
-		constexpr float pad_half_side_m = 1.2192f;
 		constexpr float half_chord_m = 0.145f;
 		constexpr float half_span_m = 0.425f;
 		constexpr float dock_distance_m = 0.28f;

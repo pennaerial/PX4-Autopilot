@@ -22,7 +22,7 @@ protected:
 		local.v_z_valid = true;
 		local.heading = 40.f * rad_per_deg;
 		attitude.q[0] = 1.f;
-		yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 90);
+		yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 90, 0.25f);
 	}
 
 	void sample(uint64_t elapsed_us = 0, bool settled = true, float north_m = 0.8f, float east_m = 0.f)
@@ -78,28 +78,41 @@ TEST_F(InwardDockYawTest, OnlyArmedMissionTailsittersWithoutOverrides)
 	EXPECT_FALSE(InwardDockYaw::permitted(1, status, false, false));
 }
 
-TEST_F(InwardDockYawTest, ClearPadNeverRequestsYaw)
+TEST_F(InwardDockYawTest, RadiusCanTriggerWithBothFootprintsClear)
 {
-	for (int degrees = -180; degrees <= 180; ++degrees) {
-		const float heading_rad = degrees * rad_per_deg;
-		EXPECT_TRUE(std::isnan(DockClearance(0.70f, 0.f, 0.f).correctionRad(heading_rad, 180)));
-	}
+	local.heading = 90.f * rad_per_deg;
 
-	local.heading = pi_rad;
-	sample(0, true, 0.5f);
-	EXPECT_FALSE(yaw.active());
-	EXPECT_TRUE(std::isnan(yaw.targetRad()));
+	for (float radius_m : {0.f, 0.25f, 0.6096f}) {
+		for (float north_m : {0.f, 0.001f, 0.25f, 0.251f, 0.6096f, 0.6106f}) {
+			ASSERT_TRUE(DockClearance(north_m, 0.f, 0.f).fits(local.heading));
+			yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 90, radius_m);
+			sample(0, true, north_m);
+			sample(250000, true, north_m);
+			sample(250000, true, north_m);
+
+			if (north_m > radius_m) {
+				EXPECT_NEAR(yaw.targetRad(), 0.f, 1e-5f);
+
+			} else {
+				EXPECT_FALSE(yaw.active());
+				EXPECT_TRUE(std::isnan(yaw.targetRad()));
+			}
+		}
+	}
 }
 
-TEST_F(InwardDockYawTest, ShortestClearanceTurnAndExactNonGridCap)
+TEST_F(InwardDockYawTest, ExactInwardHeadingOrCappedCorrection)
 {
 	const DockClearance pad(0.8f, 0.f, 0.f);
 	const float heading_rad = 40.f * rad_per_deg;
 	EXPECT_FALSE(pad.fits(heading_rad));
-	EXPECT_NEAR(pad.correctionRad(heading_rad, 90), 25.f * rad_per_deg, 1e-5f);
-	EXPECT_NEAR(pad.correctionRad(-heading_rad, 90), -25.f * rad_per_deg, 1e-5f);
+	EXPECT_NEAR(pad.correctionRad(heading_rad, 90), 0.f, 1e-5f);
+	EXPECT_NEAR(pad.correctionRad(-heading_rad, 90), 0.f, 1e-5f);
 	EXPECT_TRUE(std::isnan(pad.correctionRad(heading_rad, 10)));
 	EXPECT_NEAR(pad.correctionRad(heading_rad, 13), 27.f * rad_per_deg, 1e-5f);
+	const DockClearance clear_pad(0.4f, 0.f, 0.f);
+	EXPECT_NEAR(clear_pad.correctionRad(-heading_rad, 13), -27.f * rad_per_deg, 1e-5f);
+	EXPECT_TRUE(std::isnan(DockClearance(0.f, 0.f, 0.f).correctionRad(heading_rad, 180)));
 }
 
 TEST_F(InwardDockYawTest, HalfTurnRequiresPermissionAndSpace)
@@ -118,16 +131,16 @@ TEST_F(InwardDockYawTest, SurveyRotationAndWrappedBearings)
 {
 	const float diagonal_m = 0.8f * sqrtf(0.5f);
 	const DockClearance rotated(diagonal_m, diagonal_m, 45.f * rad_per_deg);
-	EXPECT_NEAR(rotated.correctionRad(85.f * rad_per_deg, 90), 70.f * rad_per_deg, 1e-5f);
+	EXPECT_NEAR(rotated.correctionRad(85.f * rad_per_deg, 90), 45.f * rad_per_deg, 1e-5f);
 	const DockClearance south(-0.8f, 0.f, 0.f);
-	EXPECT_NEAR(south.correctionRad(-140.f * rad_per_deg, 90), -155.f * rad_per_deg, 1e-5f);
+	EXPECT_NEAR(fabsf(south.correctionRad(-140.f * rad_per_deg, 90)), pi_rad, 1e-5f);
 
-	yaw.start(100, 2, 0.f, -0.8f, 500.f, 0.f, 90);
+	yaw.start(100, 2, 0.f, -0.8f, 500.f, 0.f, 90, 0.f);
 	local.heading = 130.f * rad_per_deg;
 	sample(0, true, 0.f);
 	sample(250000, true, 0.f);
 	sample(250000, true, 0.f);
-	EXPECT_NEAR(yaw.targetRad(), 115.f * rad_per_deg, 1e-5f);
+	EXPECT_NEAR(yaw.targetRad(), 90.f * rad_per_deg, 1e-5f);
 }
 
 TEST_F(InwardDockYawTest, ReturnedPositionAndNaturalHeadingNeedNoCommand)
@@ -136,20 +149,75 @@ TEST_F(InwardDockYawTest, ReturnedPositionAndNaturalHeadingNeedNoCommand)
 	sample();
 	EXPECT_TRUE(yaw.active());
 	local.vx = 0.1f;
-	sample(200000, true, 0.4f);
+	sample(200000, true, 0.2f);
 	EXPECT_FALSE(yaw.active());
 
-	yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 90);
+	yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 90, 0.f);
 	sample();
 	local.heading = 0.f;
 	sample(100000);
+	sample(250000);
+	sample(250000);
+	sample(250000);
 	EXPECT_FALSE(yaw.active());
 	EXPECT_TRUE(std::isnan(yaw.targetRad()));
 }
 
+TEST_F(InwardDockYawTest, RadiusSkipsBlockedPosesUpToAndIncludingBoundary)
+{
+	for (float radius_m : {0.8f, 0.81f, 1.2192f}) {
+		yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 90, radius_m);
+		ASSERT_TRUE(yaw.active());
+		sample();
+		EXPECT_FALSE(yaw.active());
+		EXPECT_TRUE(std::isnan(yaw.targetRad()));
+	}
+
+	yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 90, 0.799f);
+	beginTurn();
+}
+
+TEST_F(InwardDockYawTest, RadiusUsesSurveyCenterAndHorizontalDistance)
+{
+	const float diagonal_m = 0.8f * sqrtf(0.5f);
+	local.heading = 85.f * rad_per_deg;
+
+	for (float radius_m : {0.79f, 0.81f}) {
+		yaw.start(100, 2, -diagonal_m, -diagonal_m, 500.f, 45.f, 90, radius_m);
+		sample(0, true, 0.f);
+		sample(250000, true, 0.f);
+		sample(250000, true, 0.f);
+		EXPECT_EQ(std::isfinite(yaw.targetRad()), radius_m < 0.8f);
+	}
+}
+
+TEST_F(InwardDockYawTest, RadiusGatesSelectionOnly)
+{
+	yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 90, 0.799f);
+	sample();
+	sample(250000);
+	sample(250000, true, 0.799f);
+	EXPECT_FALSE(yaw.active());
+	EXPECT_TRUE(std::isnan(yaw.targetRad()));
+
+	yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 90, 0.799f);
+	beginTurn();
+	const float target_rad = yaw.targetRad();
+	sample(100000, true, 0.799f);
+	EXPECT_FLOAT_EQ(target_rad, yaw.targetRad());
+}
+
+TEST_F(InwardDockYawTest, InvalidRadiusSkipsCorrection)
+{
+	for (float radius_m : {-0.001f, 1.2193f, NAN, INFINITY}) {
+		yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 90, radius_m);
+		EXPECT_FALSE(yaw.active());
+	}
+}
+
 TEST_F(InwardDockYawTest, WaitForGustToEaseBeforeHalfTurn)
 {
-	yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 180);
+	yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 180, 0.f);
 	local.heading = pi_rad;
 	tilt(16.f);
 	sample(0, true, 0.96f);
@@ -176,7 +244,7 @@ TEST_F(InwardDockYawTest, OneHeadingAndFreshDwellBeforeLanding)
 	sample(249999);
 	EXPECT_TRUE(std::isnan(yaw.landingHeadingRad()));
 	sample(1);
-	EXPECT_NEAR(yaw.landingHeadingRad(), 25.f * rad_per_deg, 1e-5f);
+	EXPECT_NEAR(yaw.landingHeadingRad(), 0.f, 1e-5f);
 	EXPECT_EQ(deadline_us, yaw.turnDeadlineUs());
 }
 
@@ -219,7 +287,6 @@ TEST_F(InwardDockYawTest, SelectedHeadingsFitAcrossToleranceAndRespectTheLimit)
 					}
 
 					++selected;
-					ASSERT_FALSE(pad.fits(heading_rad));
 					ASSERT_LE(fabsf(matrix::wrap_pi(target_rad - heading_rad)), cap_deg * rad_per_deg + 1e-5f);
 					ASSERT_GT(cosf(target_rad - bearing_rad), cosf(heading_rad - bearing_rad) - 1e-5f);
 
@@ -236,13 +303,13 @@ TEST_F(InwardDockYawTest, SelectedHeadingsFitAcrossToleranceAndRespectTheLimit)
 
 TEST_F(InwardDockYawTest, InvalidSettingsDisableTheRequest)
 {
-	yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 0);
+	yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 0, 0.f);
 	EXPECT_FALSE(yaw.active());
-	yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 181);
+	yaw.start(100, 2, 0.f, 0.f, 500.f, 0.f, 181, 0.f);
 	EXPECT_FALSE(yaw.active());
-	yaw.start(100, 2, 0.f, 0.f, 500.f, NAN, 180);
+	yaw.start(100, 2, 0.f, 0.f, 500.f, NAN, 180, 0.f);
 	EXPECT_FALSE(yaw.active());
-	yaw.start(100, 2, 1.23f, 0.f, 500.f, 0.f, 180);
+	yaw.start(100, 2, 1.23f, 0.f, 500.f, 0.f, 180, 0.f);
 	EXPECT_FALSE(yaw.active());
 }
 
@@ -270,7 +337,7 @@ TEST_F(InwardDockYawTest, NoNewMissionOrResumeInheritsHeading)
 	EXPECT_FALSE(yaw.matches(100, 3));
 	yaw.cancel();
 	EXPECT_FALSE(yaw.matches(100, 2));
-	yaw.start(101, 3, 0.f, 0.f, 500.f, 0.f, 90);
+	yaw.start(101, 3, 0.f, 0.f, 500.f, 0.f, 90, 0.f);
 	EXPECT_TRUE(std::isnan(yaw.landingHeadingRad()));
 	EXPECT_TRUE(std::isnan(yaw.targetRad()));
 	EXPECT_EQ(yaw.turnDeadlineUs(), 0u);

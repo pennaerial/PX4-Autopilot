@@ -72,9 +72,12 @@ The [setup and test cases](inward-dock.md) define the pad and dock geometry.
    no failsafe, no ROI, no precision landing and no resume alignment. RTL is
    excluded by [eligibility](../src/modules/navigator/InwardDockYaw.hpp).
 2. Compare `vehicle_global_position` against the waypoint and signed north/east
-   center offsets. Use `MIS_DOCK_AZ` to rotate the horizontal displacement and
-   `vehicle_local_position.heading` into [pad axes](../src/modules/navigator/DockClearance.hpp).
-   Check the aircraft and rover edges. A clear pose keeps normal yaw.
+   center offsets. The horizontal distance from the surveyed center must
+   exceed `MIS_DOCK_RAD` before a turn can start. Compare estimates at the
+   hover decision to the actual landing error separately. Rotate the offset
+   and `vehicle_local_position.heading` into [pad axes](../src/modules/navigator/DockClearance.hpp)
+   with `MIS_DOCK_AZ`. The nominal dock points inward, limited by the turn
+   cap. Check both footprints and the fallback headings if that target fails.
 3. Inspect local velocity, heading rate, `vehicle_attitude.q`, sample ages,
    validity and reset counters during the [position dwell](../src/modules/navigator/VtolLandSettling.hpp)
    and subsequent hover. A finite `position_setpoint_triplet.current.yaw` on

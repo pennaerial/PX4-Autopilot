@@ -4,9 +4,9 @@ parameters:
       definitions:
         MIS_DOCK_YAW:
             description:
-                short: Allow a tailsitter dock clearance turn
+                short: Aim the tailsitter dock inward in hover
                 long: |
-                    Skip if the airframe and rover fit on the 8 ft square pad.
+                    Aim toward pad center outside MIS_DOCK_RAD on an 8 ft square pad.
                     Allow one settled hover turn before VTOL Land options 2 and 3
                     in an automatic mission. Does not apply to RTL or precision land.
                     The dock faces opposite the upright heading. Leave disabled
@@ -14,7 +14,7 @@ parameters:
             type: enum
             values:
                 0: Disabled
-                1: Correct blocked clearance in settled hover
+                1: Aim inward in settled hover
             default: 0
         MIS_DOCK_N:
             description:
@@ -52,6 +52,21 @@ parameters:
             min: 0
             max: 180
             default: 90
+        MIS_DOCK_RAD:
+            description:
+                short: No-turn radius around pad center
+                long: |
+                    Horizontal distance from the surveyed center in meters.
+                    At or inside this radius, skip the dock correction.
+                    Outside it, try to aim inward even when clearance is ample.
+                    Zero allows any nonzero offset. Maximum is 4 ft.
+                    Set before mission start. Does not change position control.
+            type: float
+            unit: m
+            min: 0
+            max: 1.2192
+            decimal: 4
+            default: 0.25
         MIS_DOCK_AZ:
             description:
                 short: Pad axis bearing clockwise from true north

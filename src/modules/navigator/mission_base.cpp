@@ -779,7 +779,7 @@ void MissionBase::handleLanding(WorkItemType &new_work_item_type, mission_item_s
 				if (dockYawPermitted() && _mission_item.land_precision == 0) {
 					_dock_yaw.start(_mission.mission_id, _mission.current_seq, _param_mis_dock_n.get(),
 							_param_mis_dock_e.get(), get_absolute_altitude_for_item(_mission_item),
-							_param_mis_dock_az.get(), _param_mis_dock_turn.get());
+							_param_mis_dock_az.get(), _param_mis_dock_turn.get(), _param_mis_dock_rad.get());
 				}
 
 				// Use landing-specific criteria and no lower look-ahead setpoint during the correction.

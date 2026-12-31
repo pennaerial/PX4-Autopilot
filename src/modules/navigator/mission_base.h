@@ -506,6 +506,7 @@ private:
 		(ParamFloat<px4::params::MIS_DOCK_E>) _param_mis_dock_e,
 		(ParamFloat<px4::params::MIS_DOCK_AZ>) _param_mis_dock_az,
 		(ParamInt<px4::params::MIS_DOCK_TURN>) _param_mis_dock_turn,
+		(ParamFloat<px4::params::MIS_DOCK_RAD>) _param_mis_dock_rad,
 		(ParamInt<px4::params::MIS_MNT_YAW_CTL>) _param_mis_mnt_yaw_ctl
 	)
 
