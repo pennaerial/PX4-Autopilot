@@ -32,6 +32,7 @@
  ****************************************************************************/
 
 #include "FixedwingRateControl.hpp"
+#include "BackTransitionPitchTrim.hpp"
 
 using namespace time_literals;
 using namespace matrix;
@@ -162,6 +163,24 @@ FixedwingRateControl::vehicle_land_detected_poll()
 	}
 }
 
+float FixedwingRateControl::backTransitionPitchTrim()
+{
+	const float trim = _param_vt_b_add_trim.get();
+
+	if (!(trim > 0.f)) {
+		return 0.f;
+	}
+
+	vtol_vehicle_status_s vtol_status{};
+
+	if (!_vtol_vehicle_status_sub.copy(&vtol_status)) {
+		return 0.f;
+	}
+
+	return back_transition::additivePitchTrim(trim, _param_vt_b_add_fade.get(), _trim_attitude, _rates_sp,
+			vtol_status, _vehicle_status, _vcontrol_mode, hrt_absolute_time());
+}
+
 float FixedwingRateControl::updateBackPitchIntegral(float error, float pitch_command, float dt)
 {
 	const float limit = _param_fw_btrans_p_imax.get();
@@ -175,6 +194,7 @@ float FixedwingRateControl::updateBackPitchIntegral(float error, float pitch_com
 	if (!_back_pitch_integral.active) {
 		// Reject alternating entry errors. Start at zero after one second of persistent rate error.
 		float &dwell = _back_pitch_integral.signed_time;
+
 		if (error > 0.f) {
 			dwell = math::max(dwell, 0.f) + dt;
 
@@ -184,6 +204,7 @@ float FixedwingRateControl::updateBackPitchIntegral(float error, float pitch_com
 		} else {
 			dwell = 0.f;
 		}
+
 		_back_pitch_integral.active = fabsf(dwell) >= 1.f;
 		return 0.f;
 	}
@@ -214,12 +235,12 @@ void FixedwingRateControl::updateRateGains(bool back_transition)
 	const float pitch_p = back_transition && _param_fw_btrans_p_p.get() >= 0.f
 			      ? _param_fw_btrans_p_p.get() : select_gain(_param_fw_pr_p.get(), _param_fw_hov_p_p.get());
 	const Vector3f rate_p(select_gain(_param_fw_rr_p.get(), _param_fw_hov_y_p.get()),
-			       pitch_p,
-			       _param_fw_yr_p.get());
+			      pitch_p,
+			      _param_fw_yr_p.get());
 	const Vector3f rate_d(select_gain(_param_fw_rr_d.get(), _param_fw_hov_y_d.get()),
-			       back_transition && _param_fw_btrans_p_d.get() >= 0.f ? _param_fw_btrans_p_d.get() :
-			       select_gain(_param_fw_pr_d.get(), _param_fw_hov_p_d.get()),
-			       _param_fw_yr_d.get());
+			      back_transition && _param_fw_btrans_p_d.get() >= 0.f ? _param_fw_btrans_p_d.get() :
+			      select_gain(_param_fw_pr_d.get(), _param_fw_hov_p_d.get()),
+			      _param_fw_yr_d.get());
 	const Vector3f rate_ff(select_gain(_param_fw_rr_ff.get(), _param_fw_hov_y_ff.get()),
 			       select_gain(_param_fw_pr_ff.get(), _param_fw_hov_p_ff.get()),
 			       _param_fw_yr_ff.get());
@@ -492,12 +513,11 @@ void FixedwingRateControl::Run()
 			// Fade the trims with attitude outside fixed-wing mode: full with the nose horizontal, zero with it
 			// vertical, so they change smoothly through the transitions instead of stepping at a mode switch.
 			if (_vehicle_status.is_vtol_tailsitter) {
-				vehicle_attitude_s att;
+				if (_vehicle_attitude_sub.update(&_trim_attitude)) {
+					const auto &q = _trim_attitude.q;
 
-				if (_vehicle_attitude_sub.update(&att)) {
 					// attitude is in the hover frame: tilt 0 = nose up (hover), 90 deg = nose horizontal
-					const float cos_tilt = math::constrain(att.q[0] * att.q[0] - att.q[1] * att.q[1]
-									       - att.q[2] * att.q[2] + att.q[3] * att.q[3], -1.f, 1.f);
+					const float cos_tilt = math::constrain(q[0] * q[0] - q[1] * q[1] - q[2] * q[2] + q[3] * q[3], -1.f, 1.f);
 					_tailsitter_trim_scale = sinf(math::min(acosf(cos_tilt), M_PI_2_F));
 				}
 
@@ -544,8 +564,9 @@ void FixedwingRateControl::Run()
 						_back_pitch_integral = {};
 
 					} else {
+						control_u(1) += backTransitionPitchTrim();
 						control_u(1) += updateBackPitchIntegral(body_rates_setpoint(1) - rates(1),
-								control_u(1) + trim(1), dt);
+											control_u(1) + trim(1), dt);
 					}
 				}
 
