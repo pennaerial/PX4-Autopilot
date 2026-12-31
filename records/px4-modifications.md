@@ -144,6 +144,23 @@ handoff after timeout. The Pixhawk Advanced and ARK VTOL packages built at
 [`7cc8f1d5a9`](https://github.com/pennaerial/PX4-Autopilot/commit/7cc8f1d5a988dc860650a9637b0c67c121c8c7c9)
 predate the level timeout fallback. Hardware testing remains open.
 
+### Low-altitude RTK settling
+
+[Navigator](../src/modules/navigator/mission_base.cpp) identifies the
+eligible vertical VTOL Land setpoint in the
+[mission item](../msg/NavigatorMissionItem.msg).
+[FlightTaskAuto](../src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp)
+can request one pause in descent while continuing normal XY and yaw
+control. The [settling logic](../src/modules/flight_mode_manager/tasks/Auto/LowAltitudeSettling.hpp)
+requires fixed RTK and recent [GNSS position fusion](../src/modules/ekf2/EKF/position_fusion.cpp)
+from the primary estimator. Missing aid reports, stale fusion or a failed
+LAND initialization inhibit the pause for the remaining descent. Loss
+of fix, completion or timeout also releases the pause without a retry
+or go-around. The feature defaults off.
+
+See [setup and verification](low-altitude-settling.md) and the
+[behavior map](aircraft-behavior-map.md#low-altitude-rtk-settling).
+
 ### Identification and hardware
 
 - **Hover data collection.** [MC AutoTune](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/mc_autotune_attitude_control/mc_autotune_attitude_control.cpp)

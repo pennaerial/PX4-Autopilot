@@ -151,6 +151,7 @@ Mission::do_need_move_to_takeoff()
 
 void Mission::setActiveMissionItems()
 {
+	hrt_abstime low_settle_setpoint_timestamp = 0;
 	_align_for_front_transition = false;
 
 	/* Get mission item that comes after current if available */
@@ -209,6 +210,10 @@ void Mission::setActiveMissionItems()
 		// TODO Precision land needs to be refactored: https://github.com/PX4/Firmware/issues/14320
 		if (new_work_item_type != WorkItemType::WORK_ITEM_TYPE_PRECISION_LAND) {
 			mission_item_to_position_setpoint(_mission_item, &pos_sp_triplet->current);
+
+			if (allowLowAltitudeSettling()) {
+				low_settle_setpoint_timestamp = pos_sp_triplet->current.timestamp;
+			}
 		}
 
 		// prevent fixed wing lateral guidance from loitering at a waypoint as part of a mission landing if the altitude
@@ -287,7 +292,7 @@ void Mission::setActiveMissionItems()
 		set_mission_result();
 	}
 
-	publish_navigator_mission_item(); // for logging
+	publish_navigator_mission_item(low_settle_setpoint_timestamp); // for logging
 	_navigator->set_position_setpoint_triplet_updated();
 }
 

@@ -607,6 +607,14 @@ bool MissionBase::do_need_move_to_item()
 	return d_current > _navigator->get_acceptance_radius();
 }
 
+bool MissionBase::allowLowAltitudeSettling() const
+{
+	return _param_mis_lset_en.get() && _work_item_type == WorkItemType::WORK_ITEM_TYPE_VTOL_LAND_SETTLE
+	       && _mission_item.nav_cmd == NAV_CMD_VTOL_LAND && _mission_item.vtol_land_vertical
+	       && _mission_item.land_precision == 0 && !_align_heading_necessary && !_vtol_land_settling.timedOut()
+	       && _navigator->get_vroi().mode == vehicle_roi_s::ROI_NONE;
+}
+
 bool MissionBase::activeItemComplete()
 {
 	if (_work_item_type != WorkItemType::WORK_ITEM_TYPE_VTOL_LAND_SETTLE) {
@@ -1021,10 +1029,11 @@ MissionBase::do_abort_landing()
 	_navigator->publish_vehicle_command(vehicle_command);
 }
 
-void MissionBase::publish_navigator_mission_item()
+void MissionBase::publish_navigator_mission_item(hrt_abstime low_settle_setpoint_timestamp)
 {
 	navigator_mission_item_s navigator_mission_item{};
 
+	navigator_mission_item.low_settle_setpoint_timestamp = low_settle_setpoint_timestamp;
 	navigator_mission_item.sequence_current = _mission.current_seq;
 	navigator_mission_item.nav_cmd = _mission_item.nav_cmd;
 	navigator_mission_item.latitude = _mission_item.lat;

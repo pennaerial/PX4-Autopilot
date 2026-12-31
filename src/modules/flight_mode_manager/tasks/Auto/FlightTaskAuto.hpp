@@ -53,6 +53,9 @@
 #include <lib/stick_yaw/StickYaw.hpp>
 #include <lib/weather_vane/WeatherVane.hpp>
 #include "StickAccelerationXY.hpp"
+#include "LowAltitudeSettling.hpp"
+#include <uORB/topics/vehicle_roi.h>
+#include <uORB/topics/navigator_mission_item.h>
 
 /**
  * This enum has to agree with position_setpoint_s type definition
@@ -141,6 +144,17 @@ protected:
 	HeadingSmoothing _heading_smoothing;
 	bool _yaw_sp_aligned{false};
 
+	LowAltitudeSettling _low_settle;
+	uORB::Subscription _settle_attitude_sub{ORB_ID(vehicle_attitude)};
+	uORB::Subscription _settle_gps_sub{ORB_ID(vehicle_gps_position)};
+	uORB::Subscription _settle_selector_sub{ORB_ID(estimator_selector_status)};
+	uORB::Subscription _settle_gnss_pos_sub{ORB_ID(estimator_aid_src_gnss_pos)};
+	uORB::Subscription _settle_flags_sub{ORB_ID(estimator_status_flags)};
+	uORB::SubscriptionData<vehicle_roi_s> _settle_roi_sub{ORB_ID(vehicle_roi)};
+	uORB::SubscriptionData<navigator_mission_item_s> _settle_mission_sub{ORB_ID(navigator_mission_item)};
+	bool shouldPauseLanding();
+	bool fixedRtkAvailable();
+
 	PositionSmoothing _position_smoothing;
 	Vector3f _unsmoothed_velocity_setpoint;
 	Sticks _sticks{this};
@@ -153,6 +167,14 @@ protected:
 	bool _want_takeoff{false};
 
 	DEFINE_PARAMETERS_CUSTOM_PARENT(FlightTask,
+					(ParamBool<px4::params::MIS_LSET_EN>) _param_mis_lset_en,
+					(ParamFloat<px4::params::MIS_LSET_ALT>) _param_mis_lset_alt,
+					(ParamFloat<px4::params::MIS_LSET_RAD>) _param_mis_lset_rad,
+					(ParamFloat<px4::params::MIS_LSET_VEL>) _param_mis_lset_vel,
+					(ParamFloat<px4::params::MIS_LSET_TILT>) _param_mis_lset_tilt,
+					(ParamFloat<px4::params::MIS_LSET_T>) _param_mis_lset_t,
+					(ParamFloat<px4::params::MIS_LSET_TOUT>) _param_mis_lset_tout,
+					(ParamInt<px4::params::SENS_IMU_MODE>) _param_sens_imu_mode,
 					(ParamFloat<px4::params::MPC_XY_CRUISE>) _param_mpc_xy_cruise,
 					(ParamFloat<px4::params::NAV_MC_ALT_RAD>)
 					_param_nav_mc_alt_rad, //vertical acceptance radius at which waypoints are updated

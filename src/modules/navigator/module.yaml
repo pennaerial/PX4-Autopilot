@@ -1,0 +1,86 @@
+module_name: Navigator
+parameters:
+    - group: Mission
+      definitions:
+        MIS_LSET_EN:
+            description:
+                short: Enable low-altitude RTK settling
+                long: |
+                    Allow one pause on automatic vertical tailsitter VTOL Land
+                    options 2 and 3 with fixed RTK and recent GNSS position
+                    fusion. Requires EKF2_LOG_VERBOSE for the GNSS aid report.
+                    Track the landing waypoint with normal yaw control. Resume
+                    descent on RTK loss, stale fusion or timeout. Set before
+                    mission start.
+            type: boolean
+            default: false
+        MIS_LSET_ALT:
+            description:
+                short: Settling brake height above landing target
+                long: |
+                    Start braking here if still unsettled. Actual pause height
+                    depends on descent rate and braking. A smaller valid ground
+                    range takes priority. Set above the 0.60 m cutoff.
+            type: float
+            unit: m
+            min: 0.8
+            max: 5.0
+            decimal: 2
+            default: 1.17
+        MIS_LSET_RAD:
+            description:
+                short: Acceptable horizontal waypoint error
+                long: |
+                    Maximum distance from the VTOL Land waypoint for settling.
+                    Place that waypoint at the surveyed pad center.
+            type: float
+            unit: m
+            min: 0.0
+            max: 1.2192
+            decimal: 4
+            default: 0.25
+        MIS_LSET_VEL:
+            description:
+                short: Maximum horizontal speed for settling
+            type: float
+            unit: m/s
+            min: 0.01
+            max: 2.0
+            decimal: 2
+            default: 0.12
+        MIS_LSET_TILT:
+            description:
+                short: Maximum tilt from upright for settling
+                long: |
+                    A stability threshold only. Does not set the attitude
+                    controller tilt limit or prevent landing after timeout.
+            type: float
+            unit: deg
+            min: 0.0
+            max: 45.0
+            decimal: 1
+            default: 25.0
+        MIS_LSET_T:
+            description:
+                short: Continuous time within settling limits
+                long: |
+                    Skip the pause when already within all three limits for
+                    this long. An excursion restarts the stability timer only.
+            type: float
+            unit: s
+            min: 0.0
+            max: 10.0
+            decimal: 2
+            default: 0.7
+        MIS_LSET_TOUT:
+            description:
+                short: Maximum duration of settling pause
+                long: |
+                    Resume normal landing when the timer expires even if still
+                    outside the limits. Zero prevents a pause. No climb or retry.
+            type: float
+            unit: s
+            min: 0.0
+            max: 30.0
+            decimal: 2
+            default: 6.0

@@ -61,6 +61,45 @@ from the earlier timeout tests. The [recorded Flight 198 route](vtol-land-update
 triggered a simulated geofence before the correction phase. The synthetic comparison route
 exercises the correction under different conditions.
 
+### Low-altitude RTK settling
+
+See [setup, thresholds and test results](low-altitude-settling.md).
+To diagnose a pause or a skipped pause, check these signals in order.
+
+1. Check `MIS_LSET_EN`, VTOL Land option 2 or 3, and the earlier settling
+   result in [Navigator](../src/modules/navigator/mission_base.cpp).
+   [Mission](../src/modules/navigator/mission.cpp) publishes a nonzero
+   `navigator_mission_item.low_settle_setpoint_timestamp` matching
+   `position_setpoint_triplet.current.timestamp` only for an eligible LAND.
+2. Check `vehicle_gps_position.fix_type` and device ID throughout LAND.
+   With multiple estimators use `estimator_selector_status.primary_instance`
+   for both `estimator_status_flags` and `estimator_aid_src_gnss_pos`.
+   Confirm the embedded estimator ID. Check the report age and elapsed
+   time since `time_last_fuse` against 750 ms. Look for new reports with a
+   frozen fusion time, including when RTK stays fixed. One rejected
+   observation alone need not cancel. A missing aid report excludes the
+   pause. Verify `EKF2_LOG_VERBOSE=1` and check GNSS faults and dead reckoning.
+3. In [FlightTaskAuto](../src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp)
+   compare the projected LAND waypoint and `vehicle_local_position.x/y`
+   in local NED. Check the horizontal velocity magnitude, tilt from
+   `vehicle_attitude.q`, height above the target and valid ground range.
+   Compare continuous time within the limits to the
+   [settling logic](../src/modules/flight_mode_manager/tasks/Auto/LowAltitudeSettling.hpp).
+   A failed initialization on LAND inhibits the pause even though
+   [FlightModeManager](../src/modules/flight_mode_manager/FlightModeManager.cpp)
+   skips the task update. Check validity flags and sample gaps before
+   the first recovered position or velocity estimate.
+4. In a pause, `trajectory_setpoint.velocity[2]` should approach zero and
+   then return to positive down on release. Compare `vehicle_local_position.vz`
+   separately. Smoothing can shorten the flat interval. XY tracks the same
+   waypoint. Normal mission yaw and [weathervaning](../src/lib/weather_vane/WeatherVane.cpp)
+   remain in charge. No dock heading is commanded.
+
+[Functional tests](../src/modules/flight_mode_manager/tasks/Auto/LandingRecenterTest.cpp)
+check setpoints using synthetic inputs. [Unit tests](../src/modules/flight_mode_manager/tasks/Auto/LowAltitudeSettlingTest.cpp)
+exercise the gate and timers. The preceding [Navigator settle tests](../src/modules/navigator/VtolLandSettlingTest.cpp)
+cover a separate stage.
+
 ### Open check for horizontal touchdown
 
 The [VTOL detector](https://github.com/pennaerial/PX4-Autopilot/blob/6d104acb1278585e4e16b917087d8148c8b1aa63/src/modules/land_detector/VtolLandDetector.cpp#L55-L72) returns

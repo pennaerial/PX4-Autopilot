@@ -62,6 +62,8 @@ px4_add_module(
 	MODULE modules__navigator
 	MAIN navigator
 	SRCS ${NAVIGATOR_SOURCES}
+	MODULE_CONFIG
+		module.yaml
 	DEPENDS
 		dataman_client
 		geo
