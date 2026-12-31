@@ -53,6 +53,9 @@
 #include <lib/stick_yaw/StickYaw.hpp>
 #include <lib/weather_vane/WeatherVane.hpp>
 #include "StickAccelerationXY.hpp"
+#include "InwardDockYaw.hpp"
+#include <uORB/topics/vehicle_roi.h>
+#include <uORB/topics/navigator_mission_item.h>
 
 /**
  * This enum has to agree with position_setpoint_s type definition
@@ -141,6 +144,12 @@ protected:
 	HeadingSmoothing _heading_smoothing;
 	bool _yaw_sp_aligned{false};
 
+	InwardDockYaw _dock_yaw;
+	uORB::Subscription _dock_attitude_sub{ORB_ID(vehicle_attitude)};
+	uORB::SubscriptionData<vehicle_roi_s> _dock_roi_sub{ORB_ID(vehicle_roi)};
+	uORB::SubscriptionData<navigator_mission_item_s> _dock_mission_sub{ORB_ID(navigator_mission_item)};
+	void updateDockYaw();
+
 	PositionSmoothing _position_smoothing;
 	Vector3f _unsmoothed_velocity_setpoint;
 	Sticks _sticks{this};
@@ -153,6 +162,12 @@ protected:
 	bool _want_takeoff{false};
 
 	DEFINE_PARAMETERS_CUSTOM_PARENT(FlightTask,
+					(ParamInt<px4::params::MIS_DOCK_YAW>) _param_mis_dock_yaw,
+					(ParamFloat<px4::params::MIS_DOCK_N>) _param_mis_dock_n,
+					(ParamFloat<px4::params::MIS_DOCK_E>) _param_mis_dock_e,
+					(ParamFloat<px4::params::MIS_DOCK_AZ>) _param_mis_dock_az,
+					(ParamInt<px4::params::MIS_DOCK_TURN>) _param_mis_dock_turn,
+					(ParamFloat<px4::params::MIS_DOCK_RAD>) _param_mis_dock_rad,
 					(ParamFloat<px4::params::MPC_XY_CRUISE>) _param_mpc_xy_cruise,
 					(ParamFloat<px4::params::NAV_MC_ALT_RAD>)
 					_param_nav_mc_alt_rad, //vertical acceptance radius at which waypoints are updated

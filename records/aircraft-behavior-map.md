@@ -63,38 +63,39 @@ exercises the correction under different conditions.
 
 ### Inward dock alignment
 
-Follow [Navigator](../src/modules/navigator/mission_base.cpp) from the temporary
-position correction through `activeItemComplete()` to the original VTOL Land.
-The [setup and test cases](inward-dock.md) define the pad and dock geometry.
+The [setup and evidence](inward-dock.md) cover the pad survey, body axes,
+wind limits and timing. To diagnose an unexpected touchdown heading, check
+these signals in order.
 
-1. Verify the active mission, sequence, VTOL Land option, `MIS_DOCK_YAW` and
-   `MIS_DOCK_TURN`. Check armed multicopter tailsitter status, no transition,
-   no failsafe, no ROI, no precision landing and no resume alignment. RTL is
-   excluded by [eligibility](../src/modules/navigator/InwardDockYaw.hpp).
-2. Compare `vehicle_global_position` against the waypoint and signed north/east
-   center offsets. The horizontal distance from the surveyed center must
-   exceed `MIS_DOCK_RAD` before a turn can start. Compare estimates at the
-   hover decision to the actual landing error separately. Rotate the offset
-   and `vehicle_local_position.heading` into [pad axes](../src/modules/navigator/DockClearance.hpp)
-   with `MIS_DOCK_AZ`. The nominal dock points inward, limited by the turn
-   cap. Check both footprints and the fallback headings if that target fails.
-3. Inspect local velocity, heading rate, `vehicle_attitude.q`, sample ages,
-   validity and reset counters during the [position dwell](../src/modules/navigator/VtolLandSettling.hpp)
-   and subsequent hover. A finite `position_setpoint_triplet.current.yaw` on
-   the correction waypoint is a requested aircraft heading in radians clockwise
-   from north. Add 180° and wrap for the dock. Compare the shortest angular
-   difference from measured heading at selection against the cap.
-4. During the turn, verify the heading remains fixed, position stays settled
-   and the requested pose still fits. Check the [heading dwell](../src/modules/navigator/TransitionHeadingSettling.hpp)
-   and the measured pose before LAND. On abort the finite request clears and
-   existing position evidence is reset if the landing gate has not timed out.
-   The original approach timer keeps running. Outside the landing radius the
-   existing level approach can continue after timeout.
-5. LAND inherits only a completed target. Check that the waypoint did not move
-   and there is no retargeting in descent. A missing yaw request allows the
-   normal flight task to choose heading, including weathervaning when enabled.
-   A yaw command says nothing about whether the aircraft can stand on its
-   supports or whether a rover may move.
+1. In [Mission](../src/modules/navigator/mission.cpp), inspect the VTOL Land
+   item and [eligibility](../src/modules/navigator/mission_base.cpp). On LAND,
+   compare `navigator_mission_item.dock_yaw_setpoint_timestamp` with
+   `position_setpoint_triplet.current.timestamp`. Matching nonzero values
+   permit an attempt during descent. Check the individual setpoint timestamp,
+   since the triplet has a separate publication time. Navigator leaves
+   the mission yaw free.
+2. [FlightTaskAuto](../src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp)
+   runs the [weathervane](../src/lib/weather_vane/WeatherVane.cpp) first.
+   Confirm `WV_EN`, Auto Mission, armed multicopter tailsitter, no transition
+   or failsafe, no ROI and no pilot landing adjustment. A finite mission yaw
+   or inactive weathervane prevents assistance.
+3. Subtract the landing waypoint and the signed center offsets from
+   `vehicle_local_position.x/y` in the same local NED frame. Compare the
+   horizontal distance with `MIS_DOCK_RAD`. Check velocity, height, tilt
+   and estimator reset counters in the [assist](../src/modules/flight_mode_manager/tasks/Auto/InwardDockYaw.hpp).
+   The [footprint check](../src/modules/flight_mode_manager/tasks/Auto/DockClearance.hpp)
+   uses the latest offset and surveyed pad axes.
+4. During an eligible free-yaw LAND, a finite `trajectory_setpoint.yaw`
+   with zero yaw rate shows the moving dock reference. A weathervane turn
+   has free yaw and passes through the ordinary `trajectory_setpoint.yawspeed`.
+   Inspect actual heading and `vehicle_angular_velocity.xyz[2]` separately.
+   Add 180° to upright body heading and wrap to get the dock bearing.
+   Verify rover clearance again at rest, including movement below the cutoff.
+
+[Unit tests](../src/modules/flight_mode_manager/tasks/Auto/InwardDockYawTest.cpp)
+exercise drift, wind priority and invalid inputs. The [landing tests](../src/modules/navigator/VtolLandSettlingTest.cpp)
+cover the preceding settle phase. Both [board builds and local simulations](inward-dock.md#verification)
+are separate from hardware validation.
 
 ### Open check for horizontal touchdown
 

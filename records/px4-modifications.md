@@ -144,20 +144,20 @@ predate the level timeout fallback. Hardware testing remains open.
 
 ### Inward-facing payload dock
 
-[Navigator](../src/modules/navigator/mission_base.cpp) can request one
-inward turn in settled hover during an armed tailsitter Auto Mission with
-VTOL Land option 2 or 3. The waypoint and back-transition steering stay
-unchanged. [Parameters](../src/modules/navigator/module.yaml) default to
-`MIS_DOCK_YAW=0` (off), `MIS_DOCK_RAD=0.25` m, `MIS_DOCK_TURN=90` degrees,
-and zero north, east and pad bearing offsets.
+Optional yaw assistance during vertical tailsitter mission descent.
+[Navigator](../src/modules/navigator/mission_base.cpp) signals eligibility
+by identifying the eligible LAND setpoint in the internal
+[Navigator mission item](../msg/NavigatorMissionItem.msg).
+[FlightTaskAuto](../src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp)
+leaves weathervaning active and can guide the dock inward while the wind
+controller is quiet. The [controller](../src/modules/flight_mode_manager/tasks/Auto/InwardDockYaw.hpp)
+rechecks drift and releases the heading on a wind request. It adds no
+mission hold or landing condition.
 
-Outside the radius, [target selection](../src/modules/navigator/DockClearance.hpp)
-aims inward within the turn cap and checks both footprints. [Abort and timeout
-guards](../src/modules/navigator/InwardDockYaw.hpp) return control to the
-ordinary landing logic. See [setup and tests](inward-dock.md) for the 8 ft
-pad geometry, radius examples and separate board and simulation evidence.
-The [control path](aircraft-behavior-map.md#inward-dock-alignment) lists
-the signals to inspect. Flight and post-contact stability remain unverified.
+See [setup, parameter defaults and verification](inward-dock.md) before
+enabling `MIS_DOCK_YAW` and the [behavior map](aircraft-behavior-map.md#inward-dock-alignment)
+for logs. The option ships off. Board builds and simulated landings do
+not establish real-aircraft stability or clearance in wind.
 
 ### Identification and hardware
 

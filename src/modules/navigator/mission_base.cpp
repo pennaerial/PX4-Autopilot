@@ -177,7 +177,6 @@ MissionBase::on_inactive()
 void
 MissionBase::on_inactivation()
 {
-	_dock_yaw.cancel();
 	_navigator->disable_camera_trigger();
 
 	_navigator->stop_capturing_images();
@@ -608,35 +607,12 @@ bool MissionBase::do_need_move_to_item()
 	return d_current > _navigator->get_acceptance_radius();
 }
 
-bool MissionBase::dockYawPermitted()
+bool MissionBase::allowDockYaw() const
 {
-	return !_align_heading_necessary && InwardDockYaw::permitted(_param_mis_dock_yaw.get(), _vehicle_status_sub.get(),
-			_land_detected_sub.get().landed, _navigator->get_vroi().mode != vehicle_roi_s::ROI_NONE);
-}
-
-void MissionBase::updateDockYaw(bool position_settled, hrt_abstime now_us)
-{
-	const bool had_target = PX4_ISFINITE(_dock_yaw.targetRad());
-
-	if (!dockYawPermitted() || !_dock_yaw.matches(_mission.mission_id, _mission.current_seq)
-	    || _vtol_land_settling.timedOut()) {
-		_dock_yaw.cancel();
-
-	} else if (position_settled || _dock_yaw.started()) {
-		const auto &global = _global_pos_sub.get();
-		float north_m, east_m;
-		get_vector_to_next_waypoint(_mission_item.lat, _mission_item.lon, global.lat, global.lon, &north_m, &east_m);
-		vehicle_attitude_s attitude{};
-		_dock_attitude_sub.copy(&attitude);
-		_dock_yaw.update(now_us, global, *_navigator->get_local_position(), attitude, north_m, east_m, position_settled);
-	}
-
-	if (had_target != PX4_ISFINITE(_dock_yaw.targetRad())) {
-		_mission_item.yaw = _dock_yaw.targetRad();
-		_navigator->get_position_setpoint_triplet()->current.yaw = _mission_item.yaw;
-		publish_navigator_mission_item();
-		_navigator->set_position_setpoint_triplet_updated();
-	}
+	return _param_mis_dock_yaw.get() == 1 && _work_item_type == WorkItemType::WORK_ITEM_TYPE_VTOL_LAND_SETTLE
+	       && _mission_item.nav_cmd == NAV_CMD_VTOL_LAND && _mission_item.vtol_land_vertical
+	       && _mission_item.land_precision == 0 && !_align_heading_necessary && !_vtol_land_settling.timedOut()
+	       && _navigator->get_vroi().mode == vehicle_roi_s::ROI_NONE;
 }
 
 bool MissionBase::activeItemComplete()
@@ -648,10 +624,6 @@ bool MissionBase::activeItemComplete()
 	const auto &status = _vehicle_status_sub.get();
 
 	if (status.in_transition_mode || status.vehicle_type != vehicle_status_s::VEHICLE_TYPE_ROTARY_WING) {
-		if (_dock_yaw.active()) {
-			updateDockYaw(false, hrt_absolute_time());
-		}
-
 		_vtol_land_settling.resetEvidence();
 		return false;
 	}
@@ -662,22 +634,7 @@ bool MissionBase::activeItemComplete()
 	const float horizontal_distance_m = get_distance_to_next_waypoint(global.lat, global.lon, _mission_item.lat,
 					    _mission_item.lon);
 	const bool was_timed_out = _vtol_land_settling.timedOut();
-	const bool turning = _dock_yaw.turnDeadlineUs() != 0;
-	const auto result = _vtol_land_settling.update(now, global, local, horizontal_distance_m, _dock_yaw.turnDeadlineUs());
-
-	if (_dock_yaw.active()) {
-		updateDockYaw(result == VtolLandSettling::Result::Settled, now);
-
-		if (turning && !_dock_yaw.active() && !_vtol_land_settling.timedOut()) {
-			_vtol_land_settling.resetEvidence();
-			return false;
-		}
-
-		if (_dock_yaw.active() && !PX4_ISFINITE(_dock_yaw.landingHeadingRad())) {
-			return false;
-		}
-	}
-
+	const auto result = _vtol_land_settling.update(now, global, local, horizontal_distance_m);
 	const bool just_timed_out = !was_timed_out && _vtol_land_settling.timedOut();
 
 	if (just_timed_out) {
@@ -774,14 +731,6 @@ void MissionBase::handleLanding(WorkItemType &new_work_item_type, mission_item_s
 			const float acceptance_radius = _navigator->get_acceptance_radius();
 
 			if (vertical) {
-				_dock_yaw.cancel();
-
-				if (dockYawPermitted() && _mission_item.land_precision == 0) {
-					_dock_yaw.start(_mission.mission_id, _mission.current_seq, _param_mis_dock_n.get(),
-							_param_mis_dock_e.get(), get_absolute_altitude_for_item(_mission_item),
-							_param_mis_dock_az.get(), _param_mis_dock_turn.get(), _param_mis_dock_rad.get());
-				}
-
 				// Use landing-specific criteria and no lower look-ahead setpoint during the correction.
 				new_work_item_type = WorkItemType::WORK_ITEM_TYPE_VTOL_LAND_SETTLE;
 				const float radius = _param_mis_vt_lnd_rad.get();
@@ -858,14 +807,6 @@ void MissionBase::handleLanding(WorkItemType &new_work_item_type, mission_item_s
 			_navigator->activate_set_gimbal_neutral_timer(hrt_absolute_time());
 
 		} else {
-
-			if (vertical && _work_item_type == WorkItemType::WORK_ITEM_TYPE_VTOL_LAND_SETTLE
-			    && _dock_yaw.matches(_mission.mission_id, _mission.current_seq) && dockYawPermitted()
-			    && _mission_item.land_precision == 0) {
-				_mission_item.yaw = _dock_yaw.landingHeadingRad();
-			}
-
-			_dock_yaw.cancel();
 
 			if (_mission_item.land_precision > 0 && _mission_item.land_precision < 3) {
 				new_work_item_type = WorkItemType::WORK_ITEM_TYPE_PRECISION_LAND;
@@ -1088,10 +1029,11 @@ MissionBase::do_abort_landing()
 	_navigator->publish_vehicle_command(vehicle_command);
 }
 
-void MissionBase::publish_navigator_mission_item()
+void MissionBase::publish_navigator_mission_item(hrt_abstime dock_yaw_setpoint_timestamp)
 {
 	navigator_mission_item_s navigator_mission_item{};
 
+	navigator_mission_item.dock_yaw_setpoint_timestamp = dock_yaw_setpoint_timestamp;
 	navigator_mission_item.sequence_current = _mission.current_seq;
 	navigator_mission_item.nav_cmd = _mission_item.nav_cmd;
 	navigator_mission_item.latitude = _mission_item.lat;

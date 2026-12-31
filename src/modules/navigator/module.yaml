@@ -4,17 +4,18 @@ parameters:
       definitions:
         MIS_DOCK_YAW:
             description:
-                short: Aim the tailsitter dock inward in hover
+                short: Assist tailsitter dock yaw during descent
                 long: |
-                    Aim toward pad center outside MIS_DOCK_RAD on an 8 ft square pad.
-                    Allow one settled hover turn before VTOL Land options 2 and 3
-                    in an automatic mission. Does not apply to RTL or precision land.
+                    Guide yaw only in quiet gaps in active weathervaning.
+                    Requires WV_EN and automatic vertical VTOL Land option 2 or 3.
+                    At 3 m stop turning and retain only an achieved quiet heading.
+                    Wind takes priority. Excludes RTL and precision land.
                     The dock faces opposite the upright heading. Leave disabled
                     for other mounts. Set before mission start.
             type: enum
             values:
                 0: Disabled
-                1: Aim inward in settled hover
+                1: Assist while weathervaning is quiet
             default: 0
         MIS_DOCK_N:
             description:
@@ -42,10 +43,10 @@ parameters:
             default: 0.0
         MIS_DOCK_TURN:
             description:
-                short: Maximum dock correction in hover
+                short: Dock yaw travel budget per descent
                 long: |
-                    Maximum angle from the measured heading at selection.
-                    Search in five degree steps, including the exact limit.
+                    Limit total dock heading setpoint travel in degrees.
+                    Wind-driven motion does not spend this budget.
                     Zero prevents a turn. Enable separately with MIS_DOCK_YAW.
             type: int32
             unit: deg
@@ -57,7 +58,7 @@ parameters:
                 short: No-turn radius around pad center
                 long: |
                     Horizontal distance from the surveyed center in meters.
-                    At or inside this radius, skip the dock correction.
+                    Inside or on the radius, stop assisting. Recheck in descent.
                     Outside it, try to aim inward even when clearance is ample.
                     Zero allows any nonzero offset. Maximum is 4 ft.
                     Set before mission start. Does not change position control.

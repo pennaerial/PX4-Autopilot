@@ -57,7 +57,6 @@
 
 #include "mission_block.h"
 #include "VtolLandSettling.hpp"
-#include "InwardDockYaw.hpp"
 #include "navigation.h"
 
 using namespace time_literals;
@@ -290,7 +289,7 @@ protected:
 	 * @brief Publish navigator mission item
 	 *
 	 */
-	void publish_navigator_mission_item();
+	void publish_navigator_mission_item(hrt_abstime dock_yaw_setpoint_timestamp = 0);
 
 	/**
 	 * @brief Do need move to item
@@ -299,6 +298,7 @@ protected:
 	 * @return false otherwise
 	 */
 	bool do_need_move_to_item();
+	bool allowDockYaw() const;
 
 	/**
 	 * @brief Handle landing
@@ -351,10 +351,6 @@ protected:
 	uORB::Publication<mission_s> _mission_pub{ORB_ID(mission)}; /**< Mission publication*/
 private:
 	bool activeItemComplete();
-	bool dockYawPermitted();
-	void updateDockYaw(bool position_settled, hrt_abstime now_us);
-	uORB::Subscription _dock_attitude_sub{ORB_ID(vehicle_attitude)};
-	InwardDockYaw _dock_yaw;
 	VtolLandSettling _vtol_land_settling;
 
 	/**
@@ -502,11 +498,6 @@ private:
 		(ParamFloat<px4::params::MIS_VT_LND_T>) _param_mis_vt_lnd_t,
 		(ParamFloat<px4::params::MIS_VT_LND_TOUT>) _param_mis_vt_lnd_tout,
 		(ParamInt<px4::params::MIS_DOCK_YAW>) _param_mis_dock_yaw,
-		(ParamFloat<px4::params::MIS_DOCK_N>) _param_mis_dock_n,
-		(ParamFloat<px4::params::MIS_DOCK_E>) _param_mis_dock_e,
-		(ParamFloat<px4::params::MIS_DOCK_AZ>) _param_mis_dock_az,
-		(ParamInt<px4::params::MIS_DOCK_TURN>) _param_mis_dock_turn,
-		(ParamFloat<px4::params::MIS_DOCK_RAD>) _param_mis_dock_rad,
 		(ParamInt<px4::params::MIS_MNT_YAW_CTL>) _param_mis_mnt_yaw_ctl
 	)
 

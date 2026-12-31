@@ -43,6 +43,7 @@ using namespace matrix;
 bool FlightTaskAuto::activate(const trajectory_setpoint_s &last_setpoint)
 {
 	bool ret = FlightTask::activate(last_setpoint);
+	_dock_yaw.reset();
 
 	_position_setpoint = _position;
 	_velocity_setpoint = _velocity;
@@ -202,6 +203,10 @@ bool FlightTaskAuto::update()
 
 	_smoothYaw();
 
+	if (_type == WaypointType::land) {
+		updateDockYaw();
+	}
+
 	_constraints.want_takeoff = _checkTakeoff();
 
 	return ret;
@@ -240,6 +245,7 @@ void FlightTaskAuto::_prepareLandSetpoints()
 	}
 
 	if (_type_previous != WaypointType::land) {
+		_dock_yaw.reset();
 		// initialize yaw and xy-position
 		_land_heading = _yaw_setpoint;
 		_stick_acceleration_xy.resetPosition(Vector2f(_target(0), _target(1)));
@@ -259,6 +265,11 @@ void FlightTaskAuto::_prepareLandSetpoints()
 		if (sticks_xy.longerThan(FLT_EPSILON)) {
 			// Ensure no unintended yawing when nudging horizontally during initial heading alignment
 			_land_heading = _yaw_setpoint_previous;
+		}
+
+		if (sticks_xy.longerThan(FLT_EPSILON) || fabsf(_sticks.getYawExpo()) > FLT_EPSILON
+		    || fabsf(_sticks.getThrottleZeroCenteredExpo()) > FLT_EPSILON) {
+			_dock_yaw.inhibit();
 		}
 
 		rcHelpModifyYaw(_land_heading);
@@ -299,6 +310,39 @@ void FlightTaskAuto::_prepareLandSetpoints()
 	_yaw_setpoint = _land_heading;
 	_velocity_setpoint(2) = vertical_speed;
 	_gear.landing_gear = landing_gear_s::GEAR_DOWN;
+}
+
+void FlightTaskAuto::updateDockYaw()
+{
+	const auto &sp = _sub_triplet_setpoint.get().current;
+
+	if (_param_mis_dock_yaw.get() != 1) {
+		_dock_yaw.inhibit();
+		return;
+	}
+
+	_dock_mission_sub.update();
+	_dock_roi_sub.update();
+	const auto &local = _sub_vehicle_local_position.get();
+
+	if (!sp.timestamp || _dock_mission_sub.get().dock_yaw_setpoint_timestamp != sp.timestamp
+	    || !_weathervane.isActive() || PX4_ISFINITE(sp.yaw) || PX4_ISFINITE(_yaw_setpoint)
+	    || !InwardDockYaw::permitted(_sub_vehicle_status.get()) || _dock_roi_sub.get().mode != vehicle_roi_s::ROI_NONE
+	    || !_is_yaw_good_for_control || !local.xy_global || !local.z_global || _is_emergency_braking_active
+	    || !PX4_ISFINITE(sp.lat) || !PX4_ISFINITE(sp.lon) || !PX4_ISFINITE(sp.alt)) {
+		_dock_yaw.inhibit();
+		return;
+	}
+
+	vehicle_attitude_s attitude{};
+	_dock_attitude_sub.copy(&attitude);
+	const InwardDockYaw::Config config{_param_mis_dock_n.get(), _param_mis_dock_e.get(), _param_mis_dock_az.get(),
+					   _param_mis_dock_rad.get(), _param_mis_dock_turn.get(), _param_mpc_yawrauto_max.get(), _param_mpc_yawrauto_acc.get()
+					  };
+	const float height_m = _triplet_target(2) - _position(2);
+	const float clearance_m = PX4_ISFINITE(_dist_to_bottom) ? math::min(height_m, _dist_to_bottom) : height_m;
+	_yaw_setpoint = _dock_yaw.update(_time_stamp_current, _deltatime, config, local, attitude,
+					 _position(0) - _triplet_target(0), _position(1) - _triplet_target(1), clearance_m, _yawspeed_setpoint);
 }
 
 void FlightTaskAuto::_smoothYaw()

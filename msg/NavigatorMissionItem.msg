@@ -21,3 +21,4 @@ bool force_heading               # heading needs to be reached
 bool altitude_is_relative        # true if altitude is relative from start point
 bool autocontinue                # true if next waypoint should follow after this one
 bool vtol_back_transition        # part of the vtol back transition sequence
+uint64 dock_yaw_setpoint_timestamp
