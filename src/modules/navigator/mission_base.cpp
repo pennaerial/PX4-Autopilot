@@ -626,7 +626,9 @@ void MissionBase::updateDockYaw(bool position_settled, hrt_abstime now_us)
 		const auto &global = _global_pos_sub.get();
 		float north_m, east_m;
 		get_vector_to_next_waypoint(_mission_item.lat, _mission_item.lon, global.lat, global.lon, &north_m, &east_m);
-		_dock_yaw.update(now_us, global, *_navigator->get_local_position(), north_m, east_m, position_settled);
+		vehicle_attitude_s attitude{};
+		_dock_attitude_sub.copy(&attitude);
+		_dock_yaw.update(now_us, global, *_navigator->get_local_position(), attitude, north_m, east_m, position_settled);
 	}
 
 	if (had_target != PX4_ISFINITE(_dock_yaw.targetRad())) {
@@ -660,10 +662,16 @@ bool MissionBase::activeItemComplete()
 	const float horizontal_distance_m = get_distance_to_next_waypoint(global.lat, global.lon, _mission_item.lat,
 					    _mission_item.lon);
 	const bool was_timed_out = _vtol_land_settling.timedOut();
+	const bool turning = _dock_yaw.turnDeadlineUs() != 0;
 	const auto result = _vtol_land_settling.update(now, global, local, horizontal_distance_m, _dock_yaw.turnDeadlineUs());
 
 	if (_dock_yaw.active()) {
 		updateDockYaw(result == VtolLandSettling::Result::Settled, now);
+
+		if (turning && !_dock_yaw.active() && !_vtol_land_settling.timedOut()) {
+			_vtol_land_settling.resetEvidence();
+			return false;
+		}
 
 		if (_dock_yaw.active() && !PX4_ISFINITE(_dock_yaw.landingHeadingRad())) {
 			return false;
@@ -770,7 +778,8 @@ void MissionBase::handleLanding(WorkItemType &new_work_item_type, mission_item_s
 
 				if (dockYawPermitted() && _mission_item.land_precision == 0) {
 					_dock_yaw.start(_mission.mission_id, _mission.current_seq, _param_mis_dock_n.get(),
-							_param_mis_dock_e.get(), get_absolute_altitude_for_item(_mission_item));
+							_param_mis_dock_e.get(), get_absolute_altitude_for_item(_mission_item),
+							_param_mis_dock_az.get(), _param_mis_dock_turn.get());
 				}
 
 				// Use landing-specific criteria and no lower look-ahead setpoint during the correction.

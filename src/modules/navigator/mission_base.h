@@ -353,6 +353,7 @@ private:
 	bool activeItemComplete();
 	bool dockYawPermitted();
 	void updateDockYaw(bool position_settled, hrt_abstime now_us);
+	uORB::Subscription _dock_attitude_sub{ORB_ID(vehicle_attitude)};
 	InwardDockYaw _dock_yaw;
 	VtolLandSettling _vtol_land_settling;
 
@@ -503,6 +504,8 @@ private:
 		(ParamInt<px4::params::MIS_DOCK_YAW>) _param_mis_dock_yaw,
 		(ParamFloat<px4::params::MIS_DOCK_N>) _param_mis_dock_n,
 		(ParamFloat<px4::params::MIS_DOCK_E>) _param_mis_dock_e,
+		(ParamFloat<px4::params::MIS_DOCK_AZ>) _param_mis_dock_az,
+		(ParamInt<px4::params::MIS_DOCK_TURN>) _param_mis_dock_turn,
 		(ParamInt<px4::params::MIS_MNT_YAW_CTL>) _param_mis_mnt_yaw_ctl
 	)
 

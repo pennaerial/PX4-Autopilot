@@ -144,16 +144,22 @@ predate the level timeout fallback. Hardware testing remains open.
 
 ### Inward-facing payload dock
 
-[Navigator](../src/modules/navigator/mission_base.cpp) can aim the payload side
-toward a surveyed pad center before a vertical VTOL Land. The
-[parameter](../src/modules/navigator/module.yaml) `MIS_DOCK_YAW` defaults to 0.
-Only value 1 enables the [single hover turn](../src/modules/navigator/InwardDockYaw.hpp).
-The landing point stays fixed. This is independent of back-transition steering.
+[Navigator](../src/modules/navigator/mission_base.cpp) leaves a usable heading
+alone. In an armed tailsitter Auto Mission with VTOL Land option 2 or 3, it can
+ask for one [clearance correction](../src/modules/navigator/DockClearance.hpp)
+after position and attitude settle. The landing waypoint and back-transition
+steering stay unchanged.
 
-See [setup, limitations and measured results](inward-dock.md) and the
-[signal path](aircraft-behavior-map.md#inward-dock-alignment). Verification covers
-the PR build and unit tests, plus straight-approach SITL on a separate
-trim-compatible base. Hardware validation remains open.
+The [mission parameters](../src/modules/navigator/module.yaml) default to
+`MIS_DOCK_YAW=0` (disabled), `MIS_DOCK_TURN=90` degrees, and zero north,
+east and pad bearing offsets. When enabled, a cap up to 180° permits a larger
+turn only if the smaller candidates fail and hover has stabilized.
+[Abort and timeout guards](../src/modules/navigator/InwardDockYaw.hpp) give
+control back to the ordinary landing logic. The comparison uses the specific
+8 ft square pad and payload geometry in the [setup and tests](inward-dock.md).
+See the [control path](aircraft-behavior-map.md#inward-dock-alignment) for
+log signals and limits. Board builds and simulator evidence are separate.
+Flight and post-contact stability remain unverified.
 
 ### Identification and hardware
 

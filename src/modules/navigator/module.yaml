@@ -4,16 +4,17 @@ parameters:
       definitions:
         MIS_DOCK_YAW:
             description:
-                short: Point tailsitter payload dock toward pad center
+                short: Allow a tailsitter dock clearance turn
                 long: |
-                    One bounded hover turn before vertical VTOL Land options 2 and 3
+                    Skip if the airframe and rover fit on the 8 ft square pad.
+                    Allow one settled hover turn before VTOL Land options 2 and 3
                     in an automatic mission. Does not apply to RTL or precision land.
                     The dock faces opposite the upright heading. Leave disabled
                     for other mounts. Set before mission start.
             type: enum
             values:
                 0: Disabled
-                1: Align in settled hover and hold
+                1: Correct blocked clearance in settled hover
             default: 0
         MIS_DOCK_N:
             description:
@@ -38,4 +39,29 @@ parameters:
             min: -1.22
             max: 1.22
             decimal: 2
+            default: 0.0
+        MIS_DOCK_TURN:
+            description:
+                short: Maximum dock correction in hover
+                long: |
+                    Maximum angle from the measured heading at selection.
+                    Search in five degree steps, including the exact limit.
+                    Zero prevents a turn. Enable separately with MIS_DOCK_YAW.
+            type: int32
+            unit: deg
+            min: 0
+            max: 180
+            default: 90
+        MIS_DOCK_AZ:
+            description:
+                short: Pad axis bearing clockwise from true north
+                long: |
+                    Direction along either edge of the square landing zone.
+                    Use zero for north-south and east-west edges.
+                    Center offsets remain north and east regardless of this value.
+            type: float
+            unit: deg
+            min: -180
+            max: 180
+            decimal: 1
             default: 0.0

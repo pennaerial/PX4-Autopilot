@@ -64,31 +64,34 @@ exercises the correction under different conditions.
 ### Inward dock alignment
 
 Follow [Navigator](../src/modules/navigator/mission_base.cpp) from the temporary
-correction waypoint through `activeItemComplete()` to the original VTOL Land.
-With [dock alignment](inward-dock.md) enabled, check these signals in order.
+position correction through `activeItemComplete()` to the original VTOL Land.
+The [setup and test cases](inward-dock.md) define the pad and dock geometry.
 
-1. Verify `vehicle_status` shows an armed tailsitter in multicopter mission mode.
-   Check the mission and sequence, ROI, precision landing and failsafe state.
-   [Eligibility](../src/modules/navigator/InwardDockYaw.hpp) excludes RTL.
-2. After the position dwell, compare the global N/E displacement from the landing
-   waypoint against the center offsets. The dock points opposite upright body X.
-   A finite `position_setpoint_triplet.current.yaw` on the correction waypoint
-   requests **upright heading**, in radians clockwise from north. Add 180° and
-   wrap to obtain the modeled dock bearing. Check `vehicle_local_position.heading`
-   separately. Wind alone can rotate the aircraft.
-3. The [heading dwell](../src/modules/navigator/TransitionHeadingSettling.hpp)
-   needs simultaneous position evidence. Losing it resets the dwell. The
-   [position gate](../src/modules/navigator/VtolLandSettling.hpp) may defer its
-   timeout fallback during a turn. Its original timer continues running.
-   Measure first command to LAND and inspect all estimator reset counters.
-4. On success, LAND inherits the same bearing. Check that the target coordinates
-   stay fixed and that the dock logic never retargets in descent. On a canceled
-   turn, check that the finite request clears. After a position timeout outside
-   the radius the normal level approach can continue until the aircraft returns.
-
-Compare [flight cases and tests](inward-dock.md#verification) before attributing
-a delay to yaw. Separate the time spent reaching the pad from the extra time
-spent waiting for a turn.
+1. Verify the active mission, sequence, VTOL Land option, `MIS_DOCK_YAW` and
+   `MIS_DOCK_TURN`. Check armed multicopter tailsitter status, no transition,
+   no failsafe, no ROI, no precision landing and no resume alignment. RTL is
+   excluded by [eligibility](../src/modules/navigator/InwardDockYaw.hpp).
+2. Compare `vehicle_global_position` against the waypoint and signed north/east
+   center offsets. Use `MIS_DOCK_AZ` to rotate the horizontal displacement and
+   `vehicle_local_position.heading` into [pad axes](../src/modules/navigator/DockClearance.hpp).
+   Check the aircraft and rover edges. A clear pose keeps normal yaw.
+3. Inspect local velocity, heading rate, `vehicle_attitude.q`, sample ages,
+   validity and reset counters during the [position dwell](../src/modules/navigator/VtolLandSettling.hpp)
+   and subsequent hover. A finite `position_setpoint_triplet.current.yaw` on
+   the correction waypoint is a requested aircraft heading in radians clockwise
+   from north. Add 180° and wrap for the dock. Compare the shortest angular
+   difference from measured heading at selection against the cap.
+4. During the turn, verify the heading remains fixed, position stays settled
+   and the requested pose still fits. Check the [heading dwell](../src/modules/navigator/TransitionHeadingSettling.hpp)
+   and the measured pose before LAND. On abort the finite request clears and
+   existing position evidence is reset if the landing gate has not timed out.
+   The original approach timer keeps running. Outside the landing radius the
+   existing level approach can continue after timeout.
+5. LAND inherits only a completed target. Check that the waypoint did not move
+   and there is no retargeting in descent. A missing yaw request allows the
+   normal flight task to choose heading, including weathervaning when enabled.
+   A yaw command says nothing about whether the aircraft can stand on its
+   supports or whether a rover may move.
 
 ### Open check for horizontal touchdown
 
