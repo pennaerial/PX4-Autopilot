@@ -2,83 +2,83 @@ module_name: Navigator
 parameters:
     - group: Mission
       definitions:
-        MIS_DOCK_YAW:
+        MIS_LSET_EN:
             description:
-                short: Settle and align the tailsitter dock
+                short: Enable low-altitude RTK settling
                 long: |
-                    Pause near 1 m for drift, tilt or pad offset. Keep tracking
-                    the waypoint. Turn only when stable and weathervaning is quiet.
-                    Resume descent after 6 s or 11 s total if turning began.
-                    Requires WV_EN and automatic vertical VTOL Land option 2 or 3.
-                    Wind takes priority. Excludes RTL and precision land.
-                    The dock faces opposite the upright heading. Leave disabled
-                    for other mounts. Set before mission start.
-            type: enum
-            values:
-                0: Disabled
-                1: Conditional pause and wind-priority alignment
-            default: 0
-        MIS_DOCK_N:
+                    Allow one pause on automatic vertical tailsitter VTOL Land
+                    options 2 and 3 with a fixed RTK solution. Track the landing
+                    waypoint with normal yaw control. Resume descent on loss of
+                    RTK or timeout. Set before mission start.
+            type: boolean
+            default: false
+        MIS_LSET_ALT:
             description:
-                short: Pad center north of VTOL Land point
+                short: Settling brake height above landing target
                 long: |
-                    Signed north offset for the dock calculation only.
-                    Use zero when targeting the pad center.
+                    Start braking here if still unsettled. Actual pause height
+                    depends on descent rate and braking. A smaller valid ground
+                    range takes priority. Set above the 0.60 m cutoff.
             type: float
             unit: m
-            min: -1.22
-            max: 1.22
+            min: 0.8
+            max: 5.0
             decimal: 2
-            default: 0.0
-        MIS_DOCK_E:
+            default: 1.17
+        MIS_LSET_RAD:
             description:
-                short: Pad center east of VTOL Land point
+                short: Acceptable horizontal waypoint error
                 long: |
-                    Signed east offset for the dock calculation only.
-                    Use zero when targeting the pad center.
+                    Maximum distance from the VTOL Land waypoint for settling.
+                    Place that waypoint at the surveyed pad center.
             type: float
             unit: m
-            min: -1.22
-            max: 1.22
-            decimal: 2
-            default: 0.0
-        MIS_DOCK_TURN:
-            description:
-                short: Dock yaw travel budget per descent
-                long: |
-                    Limit total dock heading setpoint travel in degrees.
-                    Wind-driven motion does not spend this budget.
-                    Zero permits settling only. Enable separately with MIS_DOCK_YAW.
-            type: int32
-            unit: deg
-            min: 0
-            max: 180
-            default: 90
-        MIS_DOCK_RAD:
-            description:
-                short: No-turn radius around pad center
-                long: |
-                    Horizontal distance from the surveyed center in meters.
-                    Inside or on the radius, do not turn. Drift can still trigger a pause.
-                    Outside it, try to aim inward during the pause.
-                    Zero allows any nonzero offset. Maximum is 4 ft.
-                    Set before mission start. Does not change position control.
-            type: float
-            unit: m
-            min: 0
+            min: 0.0
             max: 1.2192
             decimal: 4
             default: 0.25
-        MIS_DOCK_AZ:
+        MIS_LSET_VEL:
             description:
-                short: Pad axis bearing clockwise from true north
+                short: Maximum horizontal speed for settling
+            type: float
+            unit: m/s
+            min: 0.01
+            max: 2.0
+            decimal: 2
+            default: 0.12
+        MIS_LSET_TILT:
+            description:
+                short: Maximum tilt from upright for settling
                 long: |
-                    Direction along either edge of the square landing zone.
-                    Use zero for north-south and east-west edges.
-                    Center offsets remain north and east regardless of this value.
+                    A stability threshold only. Does not set the attitude
+                    controller tilt limit or prevent landing after timeout.
             type: float
             unit: deg
-            min: -180
-            max: 180
+            min: 0.0
+            max: 45.0
             decimal: 1
-            default: 0.0
+            default: 25.0
+        MIS_LSET_T:
+            description:
+                short: Continuous time within settling limits
+                long: |
+                    Skip the pause when already within all three limits for
+                    this long. An excursion restarts the stability timer only.
+            type: float
+            unit: s
+            min: 0.0
+            max: 10.0
+            decimal: 2
+            default: 0.7
+        MIS_LSET_TOUT:
+            description:
+                short: Maximum duration of settling pause
+                long: |
+                    Resume normal landing when the timer expires even if still
+                    outside the limits. Zero prevents a pause. No climb or retry.
+            type: float
+            unit: s
+            min: 0.0
+            max: 30.0
+            decimal: 2
+            default: 6.0

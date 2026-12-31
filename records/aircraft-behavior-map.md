@@ -61,53 +61,37 @@ from the earlier timeout tests. The [recorded Flight 198 route](vtol-land-update
 triggered a simulated geofence before the correction phase. The synthetic comparison route
 exercises the correction under different conditions.
 
-### Inward dock alignment
+### Low-altitude RTK settling
 
-The [setup and evidence](inward-dock.md) cover the pad survey, body axes,
-wind limits and timing. To diagnose an unexpected touchdown heading, check
-these signals in order.
+See [setup, thresholds and test results](low-altitude-settling.md).
+To diagnose a pause or a skipped pause, check these signals in order.
 
-1. In [Mission](../src/modules/navigator/mission.cpp), inspect the VTOL Land
-   item and [eligibility](../src/modules/navigator/mission_base.cpp). On LAND,
-   compare `navigator_mission_item.dock_yaw_setpoint_timestamp` with
-   `position_setpoint_triplet.current.timestamp`. Matching nonzero values
-   permit an attempt during descent. Check the individual setpoint timestamp,
-   since the triplet has a separate publication time. Navigator leaves
-   the mission yaw free.
-2. [FlightTaskAuto](../src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp)
-   runs the [weathervane](../src/lib/weather_vane/WeatherVane.cpp) first.
-   Confirm `WV_EN`, Auto Mission, armed multicopter tailsitter, no transition
-   or failsafe, no ROI and no pilot landing adjustment. A finite mission yaw
-   or inactive weathervane prevents assistance.
-3. Subtract the landing waypoint and the signed center offsets from
-   `vehicle_local_position.x/y` in the same local NED frame. Compare the
-   horizontal distance with `MIS_DOCK_RAD`. Check velocity, height, tilt
-   and estimator reset counters in the [assist](../src/modules/flight_mode_manager/tasks/Auto/InwardDockYaw.hpp).
-   The [footprint check](../src/modules/flight_mode_manager/tasks/Auto/DockClearance.hpp)
-   uses the latest offset and surveyed pad axes.
-4. Check the first downward crossing of 1.17 m above the waypoint or the
-   smaller valid range. Review the preceding second of horizontal speed,
-   current tilt and pad offset. During the optional pause,
-   `trajectory_setpoint.velocity[2]` approaches zero in NED while XY still
-   targets the landing waypoint. A zero command does not imply zero
-   measured motion. Compare `vehicle_local_position.vz` and `vx/vy`.
-   Commands are smoothed, so the logged flat interval can be shorter than
-   the 6 s limit or the 11 s total limit after a turn starts.
-5. During an eligible free-yaw LAND, a finite `trajectory_setpoint.yaw`
-   with zero yaw rate shows the moving dock reference. A weathervane turn
-   has free yaw and passes through the ordinary `trajectory_setpoint.yawspeed`.
-   Inspect actual heading and `vehicle_angular_velocity.xyz[2]` separately.
-   Add 180° to upright body heading and wrap to get the dock bearing.
-   On completion or timeout, look for resumed descent on the same LAND
-   item. An active quiet turn can retain only the measured heading.
-   With wind demand, yaw is free.
-   A gust, reset, manual nudge or return inside the radius can release yaw.
-   Verify rover clearance again at rest.
+1. Check `MIS_LSET_EN`, VTOL Land option 2 or 3, and the earlier settling
+   result in [Navigator](../src/modules/navigator/mission_base.cpp).
+   [Mission](../src/modules/navigator/mission.cpp) publishes a nonzero
+   `navigator_mission_item.low_settle_setpoint_timestamp` matching
+   `position_setpoint_triplet.current.timestamp` only for an eligible LAND.
+2. Check `vehicle_gps_position.fix_type` and device ID throughout LAND.
+   With multiple estimators use `estimator_selector_status.primary_instance`
+   to select `estimator_status_flags`. Check GNSS position aiding, faults,
+   rejected position observations and dead reckoning. A fix lost before
+   the brake height excludes the pause even if it returns.
+3. In [FlightTaskAuto](../src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp)
+   compare the projected LAND waypoint and `vehicle_local_position.x/y`
+   in local NED. Check the horizontal velocity magnitude, tilt from
+   `vehicle_attitude.q`, height above the target and valid ground range.
+   Compare continuous time within the limits to the
+   [settling logic](../src/modules/flight_mode_manager/tasks/Auto/LowAltitudeSettling.hpp).
+4. In a pause, `trajectory_setpoint.velocity[2]` should approach zero and
+   then return to positive down on release. Compare `vehicle_local_position.vz`
+   separately. Smoothing can shorten the flat interval. XY tracks the same
+   waypoint. Normal mission yaw and [weathervaning](../src/lib/weather_vane/WeatherVane.cpp)
+   remain in charge. No dock heading is commanded.
 
-[Unit tests](../src/modules/flight_mode_manager/tasks/Auto/InwardDockYawTest.cpp)
-exercise drift, wind priority, one-shot timeout, estimator faults and the final heading. The [landing tests](../src/modules/navigator/VtolLandSettlingTest.cpp)
-cover the preceding settle phase. Both [board builds and local simulations](inward-dock.md#verification)
-are separate from hardware validation.
+[Functional tests](../src/modules/flight_mode_manager/tasks/Auto/LandingRecenterTest.cpp)
+check setpoints using synthetic inputs. [Unit tests](../src/modules/flight_mode_manager/tasks/Auto/LowAltitudeSettlingTest.cpp)
+exercise the gate and timers. The preceding [Navigator settle tests](../src/modules/navigator/VtolLandSettlingTest.cpp)
+cover a separate stage.
 
 ### Open check for horizontal touchdown
 

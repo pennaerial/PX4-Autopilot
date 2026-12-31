@@ -144,25 +144,20 @@ handoff after timeout. The Pixhawk Advanced and ARK VTOL packages built at
 [`7cc8f1d5a9`](https://github.com/pennaerial/PX4-Autopilot/commit/7cc8f1d5a988dc860650a9637b0c67c121c8c7c9)
 predate the level timeout fallback. Hardware testing remains open.
 
-### Inward-facing payload dock
+### Low-altitude RTK settling
 
-Optional settling and dock alignment during vertical tailsitter mission descent.
-[Navigator](../src/modules/navigator/mission_base.cpp) signals eligibility
-by identifying the eligible LAND setpoint in the internal
-[Navigator mission item](../msg/NavigatorMissionItem.msg).
+[Navigator](../src/modules/navigator/mission_base.cpp) identifies the
+eligible vertical VTOL Land setpoint in the
+[mission item](../msg/NavigatorMissionItem.msg).
 [FlightTaskAuto](../src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp)
-keeps the XY target and weathervane active. The [controller](../src/modules/flight_mode_manager/tasks/Auto/InwardDockYaw.hpp)
-can request one pause near 1 m when the aircraft has drifted, is tilted
-or is outside the surveyed radius. It can turn only during a quiet pause.
-Wind immediately takes back yaw. The pause ends by 6 s, or by 11 s total
-if a turn began. Expiry returns vertical speed to the normal landing
-controller without a new mission item, retry, climb or go-around.
-Pilot inputs, emergency braking and failsafes retain priority.
+can request one pause in descent while continuing normal XY and yaw
+control. The [settling logic](../src/modules/flight_mode_manager/tasks/Auto/LowAltitudeSettling.hpp)
+requires fixed RTK and GNSS position aiding. Missing RTK keeps the original
+landing behavior. Loss of fix, completion or timeout releases the pause
+without a retry or go-around. The feature defaults off.
 
-See [setup, parameter defaults and verification](inward-dock.md) before
-enabling `MIS_DOCK_YAW` and the [behavior map](aircraft-behavior-map.md#inward-dock-alignment)
-for logs. The option ships off. Board builds and simulated landings do
-not establish real-aircraft stability or clearance in wind.
+See [setup and verification](low-altitude-settling.md) and the
+[behavior map](aircraft-behavior-map.md#low-altitude-rtk-settling).
 
 ### Identification and hardware
 

@@ -43,7 +43,7 @@ using namespace matrix;
 bool FlightTaskAuto::activate(const trajectory_setpoint_s &last_setpoint)
 {
 	bool ret = FlightTask::activate(last_setpoint);
-	_dock_yaw.reset();
+	_low_settle.reset();
 
 	_position_setpoint = _position;
 	_velocity_setpoint = _velocity;
@@ -161,9 +161,8 @@ bool FlightTaskAuto::update()
 	}
 
 	_checkEmergencyBraking();
-	const float dock_heading_rad = _type == WaypointType::land ? updateDockYaw() : NAN;
 
-	if (_type == WaypointType::land && _dock_yaw.holding()) {
+	if (_type == WaypointType::land && shouldPauseLanding()) {
 		_velocity_setpoint(2) = 0.f;
 	}
 
@@ -209,10 +208,6 @@ bool FlightTaskAuto::update()
 
 	_smoothYaw();
 
-	if (PX4_ISFINITE(dock_heading_rad)) {
-		_yaw_setpoint = dock_heading_rad;
-	}
-
 	_constraints.want_takeoff = _checkTakeoff();
 
 	return ret;
@@ -251,7 +246,7 @@ void FlightTaskAuto::_prepareLandSetpoints()
 	}
 
 	if (_type_previous != WaypointType::land) {
-		_dock_yaw.reset();
+		_low_settle.reset();
 		// initialize yaw and xy-position
 		_land_heading = _yaw_setpoint;
 		_stick_acceleration_xy.resetPosition(Vector2f(_target(0), _target(1)));
@@ -275,7 +270,7 @@ void FlightTaskAuto::_prepareLandSetpoints()
 
 		if (sticks_xy.longerThan(FLT_EPSILON) || fabsf(_sticks.getYawExpo()) > FLT_EPSILON
 		    || fabsf(_sticks.getThrottleZeroCenteredExpo()) > FLT_EPSILON) {
-			_dock_yaw.inhibit();
+			_low_settle.inhibit();
 		}
 
 		rcHelpModifyYaw(_land_heading);
@@ -318,37 +313,57 @@ void FlightTaskAuto::_prepareLandSetpoints()
 	_gear.landing_gear = landing_gear_s::GEAR_DOWN;
 }
 
-float FlightTaskAuto::updateDockYaw()
+bool FlightTaskAuto::shouldPauseLanding()
 {
+	if (_low_settle.finished()) {
+		return false;
+	}
+
+	if (!_param_mis_lset_en.get() || !LowAltitudeSettling::permitted(_sub_vehicle_status.get())
+	    || _is_emergency_braking_active || !_is_yaw_good_for_control) {
+		_low_settle.inhibit();
+		return false;
+	}
+
+	_settle_mission_sub.update();
+	_settle_roi_sub.update();
 	const auto &sp = _sub_triplet_setpoint.get().current;
 
-	if (_param_mis_dock_yaw.get() != 1) {
-		_dock_yaw.inhibit();
-		return NAN;
+	if (!sp.timestamp || _settle_mission_sub.get().low_settle_setpoint_timestamp != sp.timestamp
+	    || _settle_roi_sub.get().mode != vehicle_roi_s::ROI_NONE || !PX4_ISFINITE(sp.lat)
+	    || !PX4_ISFINITE(sp.lon) || !PX4_ISFINITE(sp.alt)) {
+		_low_settle.inhibit();
+		return false;
 	}
 
-	_dock_mission_sub.update();
-	_dock_roi_sub.update();
-	const auto &local = _sub_vehicle_local_position.get();
-
-	if (!sp.timestamp || _dock_mission_sub.get().dock_yaw_setpoint_timestamp != sp.timestamp
-	    || !_weathervane.isActive() || PX4_ISFINITE(sp.yaw) || PX4_ISFINITE(_yaw_setpoint)
-	    || !InwardDockYaw::permitted(_sub_vehicle_status.get()) || _dock_roi_sub.get().mode != vehicle_roi_s::ROI_NONE
-	    || !_is_yaw_good_for_control || !local.xy_global || !local.z_global || _is_emergency_braking_active
-	    || !PX4_ISFINITE(sp.lat) || !PX4_ISFINITE(sp.lon) || !PX4_ISFINITE(sp.alt)) {
-		_dock_yaw.inhibit();
-		return NAN;
-	}
-
-	vehicle_attitude_s attitude{};
-	_dock_attitude_sub.copy(&attitude);
-	const InwardDockYaw::Config config{_param_mis_dock_n.get(), _param_mis_dock_e.get(), _param_mis_dock_az.get(),
-					   _param_mis_dock_rad.get(), _param_mis_dock_turn.get(), _param_mpc_yawrauto_max.get(), _param_mpc_yawrauto_acc.get()
-					  };
+	const LowAltitudeSettling::Config config{_param_mis_lset_alt.get(), _param_mis_lset_rad.get(),
+			_param_mis_lset_vel.get(), _param_mis_lset_tilt.get(), _param_mis_lset_t.get(), _param_mis_lset_tout.get()
+						};
+	const float error_m = hypotf(_position(0) - _triplet_target(0), _position(1) - _triplet_target(1));
 	const float height_m = _triplet_target(2) - _position(2);
 	const float clearance_m = PX4_ISFINITE(_dist_to_bottom) ? math::min(height_m, _dist_to_bottom) : height_m;
-	return _dock_yaw.update(_time_stamp_current, _deltatime, config, local, attitude,
-				_position(0) - _triplet_target(0), _position(1) - _triplet_target(1), clearance_m, _yawspeed_setpoint);
+	vehicle_attitude_s attitude{};
+	_settle_attitude_sub.copy(&attitude);
+	const bool rtk_available = fixedRtkAvailable();
+	return _low_settle.shouldPause(hrt_absolute_time(), config, _sub_vehicle_local_position.get(), attitude,
+				       error_m, clearance_m, rtk_available);
+}
+
+bool FlightTaskAuto::fixedRtkAvailable()
+{
+	if (_param_sens_imu_mode.get() == 0) {
+		estimator_selector_status_s selector{};
+
+		if (!_settle_selector_sub.copy(&selector) || !LowAltitudeSettling::validSelector(hrt_absolute_time(), selector)
+		    || !_settle_flags_sub.ChangeInstance(selector.primary_instance)) {
+			return false;
+		}
+	}
+
+	sensor_gps_s gps{};
+	estimator_status_flags_s flags{};
+	return _settle_gps_sub.copy(&gps) && _settle_flags_sub.copy(&flags)
+	       && LowAltitudeSettling::fixedRtk(hrt_absolute_time(), gps, flags);
 }
 
 void FlightTaskAuto::_smoothYaw()

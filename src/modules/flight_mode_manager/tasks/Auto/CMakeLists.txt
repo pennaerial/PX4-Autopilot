@@ -38,7 +38,8 @@ px4_add_library(FlightTaskAuto
 target_link_libraries(FlightTaskAuto PUBLIC FlightTask FlightTaskUtility Sticks StickYaw WeatherVane)
 target_include_directories(FlightTaskAuto PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
-px4_add_unit_gtest(SRC InwardDockYawTest.cpp)
-if(TARGET unit-InwardDockYaw)
-	add_dependencies(unit-InwardDockYaw uorb_headers)
+px4_add_unit_gtest(SRC LowAltitudeSettlingTest.cpp)
+px4_add_functional_gtest(SRC LandingRecenterTest.cpp LINKLIBS FlightTaskAuto FlightTask FlightTaskUtility CollisionPrevention geo)
+if(TARGET unit-LowAltitudeSettling)
+	add_dependencies(unit-LowAltitudeSettling uorb_headers)
 endif()

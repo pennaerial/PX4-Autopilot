@@ -289,7 +289,7 @@ protected:
 	 * @brief Publish navigator mission item
 	 *
 	 */
-	void publish_navigator_mission_item(hrt_abstime dock_yaw_setpoint_timestamp = 0);
+	void publish_navigator_mission_item(hrt_abstime low_settle_setpoint_timestamp = 0);
 
 	/**
 	 * @brief Do need move to item
@@ -298,7 +298,7 @@ protected:
 	 * @return false otherwise
 	 */
 	bool do_need_move_to_item();
-	bool allowDockYaw() const;
+	bool allowLowAltitudeSettling() const;
 
 	/**
 	 * @brief Handle landing
@@ -497,7 +497,7 @@ private:
 		(ParamFloat<px4::params::MIS_VT_LND_VEL>) _param_mis_vt_lnd_vel,
 		(ParamFloat<px4::params::MIS_VT_LND_T>) _param_mis_vt_lnd_t,
 		(ParamFloat<px4::params::MIS_VT_LND_TOUT>) _param_mis_vt_lnd_tout,
-		(ParamInt<px4::params::MIS_DOCK_YAW>) _param_mis_dock_yaw,
+		(ParamBool<px4::params::MIS_LSET_EN>) _param_mis_lset_en,
 		(ParamInt<px4::params::MIS_MNT_YAW_CTL>) _param_mis_mnt_yaw_ctl
 	)
 
