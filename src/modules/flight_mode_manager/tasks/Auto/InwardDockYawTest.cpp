@@ -23,8 +23,18 @@ protected:
 	{
 		local.xy_valid = local.z_valid = local.v_xy_valid = local.v_z_valid = local.heading_good_for_control = true;
 		local.heading = 40.f * rad_per_deg;
-		local.vz = 0.7f;
+		local.vz = 0.f;
 		attitude.q[0] = 1.f;
+		startApproach();
+	}
+
+	void startApproach()
+	{
+		yaw.reset();
+		height_m = 3.f;
+		EXPECT_TRUE(std::isnan(commandRad()));
+		EXPECT_FALSE(yaw.holding());
+		height_m = 1.f;
 	}
 
 	float commandRad()
@@ -47,9 +57,16 @@ protected:
 		return rate_rad_s;
 	}
 
-	float settle()
+	void advance(int samples)
 	{
-		for (int i = 0; i < 20; ++i) {
+		for (int i = 0; i < samples; ++i) {
+			sample();
+		}
+	}
+
+	float settle(int samples_before_turn = 75)
+	{
+		for (int i = 0; i < samples_before_turn; ++i) {
 			EXPECT_TRUE(std::isnan(commandRad()));
 		}
 
@@ -94,19 +111,64 @@ TEST_F(InwardDockYawTest, WindAlwaysTakesPriorityAndRequiresFreshQuietDwell)
 	EXPECT_LT(settle(), 0.f);
 }
 
-TEST_F(InwardDockYawTest, DriftsOutsideThenBackInsideDuringDescent)
+TEST_F(InwardDockYawTest, StableCenterSkipsPauseAndCannotReenter)
 {
 	north_m = 0.1f;
-	EXPECT_FLOAT_EQ(settle(), 0.f);
-	north_m = 0.25f;
-	EXPECT_FLOAT_EQ(sample(), 0.f);
-	north_m = 0.3f;
-	height_m = 6.f;
-	EXPECT_LT(settle(), 0.f);
-	north_m = 0.24f;
-	EXPECT_FLOAT_EQ(sample(), 0.f);
+	EXPECT_TRUE(std::isnan(commandRad()));
+	EXPECT_FALSE(yaw.holding());
 	north_m = 0.4f;
-	EXPECT_LT(settle(), 0.f);
+	height_m = 2.f;
+	advance(10);
+	height_m = 1.f;
+	EXPECT_FLOAT_EQ(settle(), 0.f);
+	EXPECT_FALSE(yaw.holding());
+}
+
+TEST_F(InwardDockYawTest, WaitOnlyForRecentDriftOrExcessTilt)
+{
+	north_m = 0.f;
+	height_m = 1.3f;
+	local.vy = 0.11f;
+	advance(1);
+	local.vy = 0.f;
+	advance(44);
+	height_m = 1.17f;
+	advance(1);
+	EXPECT_TRUE(yaw.holding());
+	advance(35);
+	EXPECT_FALSE(yaw.holding());
+
+	local.vx = -0.11f;
+	startApproach();
+	local.vx = 0.f;
+	height_m = 2.f;
+	advance(51);
+	height_m = 1.f;
+	advance(1);
+	EXPECT_FALSE(yaw.holding());
+
+	startApproach();
+	attitude.q[0] = cosf(9.f * rad_per_deg);
+	attitude.q[1] = sinf(9.f * rad_per_deg);
+	EXPECT_TRUE(std::isnan(commandRad()));
+	EXPECT_TRUE(yaw.holding());
+}
+
+TEST_F(InwardDockYawTest, RecenterBeforeTurning)
+{
+	height_m = 5.f;
+	advance(140);
+	EXPECT_FALSE(yaw.holding());
+	height_m = 1.16f;
+	local.vz = 0.48f;
+	advance(60);
+	EXPECT_TRUE(yaw.holding());
+	local.vz = 0.f;
+	advance(50);
+	north_m = 0.15f;
+	advance(45);
+	EXPECT_FALSE(yaw.holding());
+	EXPECT_FLOAT_EQ(local.heading, 40.f * rad_per_deg);
 }
 
 TEST_F(InwardDockYawTest, LateralDriftChangesDesiredHeading)
@@ -128,55 +190,126 @@ TEST_F(InwardDockYawTest, RadiusUsesSurveyCenterAndHorizontalDistance)
 	config.center_north_m = 0.4f;
 	config.center_east_m = -0.15f;
 	config.pad_bearing_deg = 60.f;
-	EXPECT_FLOAT_EQ(settle(), 0.f);
 	north_m = 0.61f;
 	EXPECT_LT(settle(), 0.f);
+	north_m = 0.4f;
+	EXPECT_TRUE(std::isnan(commandRad()));
+	advance(35);
+	EXPECT_TRUE(yaw.holding());
+	advance(1);
+	EXPECT_FALSE(yaw.holding());
 }
 
 TEST_F(InwardDockYawTest, ExactRadiusAndZero)
 {
 	for (float radius_m : {0.f, 0.25f, 0.6096f, 1.2192f}) {
-		yaw.reset();
 		config.radius_m = radius_m;
 		north_m = radius_m;
+		startApproach();
 		EXPECT_FLOAT_EQ(settle(), 0.f);
+		EXPECT_FALSE(yaw.holding());
 
 		if (radius_m < 1.f) {
 			north_m += 0.001f;
-			EXPECT_LT(settle(), 0.f);
+			startApproach();
+			EXPECT_LT(settle(north_m < 0.16f ? 43 : 75), 0.f);
 		}
 	}
 }
 
-TEST_F(InwardDockYawTest, NoNewTurnBelowFloorEvenWithAltitudeBounce)
+TEST_F(InwardDockYawTest, WindWithoutTurnEndsHoldAtSixSeconds)
 {
-	ASSERT_LT(settle(), 0.f);
-	height_m = 3.f;
-	const float achieved_rad = local.heading;
-	EXPECT_FLOAT_EQ(commandRad(), achieved_rad);
-	height_m = 5.f;
-	local.heading += rad_per_deg;
-	EXPECT_FLOAT_EQ(commandRad(), achieved_rad);
-	weather_rate_rad_s = 0.3f;
-	EXPECT_TRUE(std::isnan(commandRad()));
+	weather_rate_rad_s = 0.2f;
+
+	for (int i = 0; i < 300; ++i) {
+		EXPECT_TRUE(std::isnan(commandRad()));
+		EXPECT_TRUE(yaw.holding());
+	}
+
 	weather_rate_rad_s = 0.f;
+	EXPECT_TRUE(std::isnan(commandRad()));
+	EXPECT_FALSE(yaw.holding());
+	height_m = 3.f;
+	advance(2);
+	height_m = 1.f;
 	EXPECT_FLOAT_EQ(settle(), 0.f);
+	EXPECT_FALSE(yaw.holding());
 }
 
-TEST_F(InwardDockYawTest, NoLateCaptureOrLargeCorrectionAtLowAltitude)
+TEST_F(InwardDockYawTest, WindAfterTurnNeverRestartsClock)
 {
-	height_m = 2.f;
-	EXPECT_TRUE(std::isnan(commandRad()));
-	height_m = 5.f;
-	EXPECT_FLOAT_EQ(settle(), 0.f);
-	yaw.reset();
 	ASSERT_LT(settle(), 0.f);
-	height_m = 2.9f;
-	EXPECT_FLOAT_EQ(commandRad(), local.heading);
-	local.heading -= 5.f * rad_per_deg;
+	weather_rate_rad_s = -0.3f;
+	advance(474);
+	EXPECT_TRUE(yaw.holding());
 	EXPECT_TRUE(std::isnan(commandRad()));
-	local.heading += 5.f * rad_per_deg;
+	EXPECT_FALSE(yaw.holding());
+	weather_rate_rad_s = 0.f;
+	EXPECT_FLOAT_EQ(settle(), 0.f);
+	EXPECT_FALSE(yaw.holding());
+}
+
+TEST_F(InwardDockYawTest, TimeoutDuringTurnDropsGuidance)
+{
+	config.auto_rate_deg_s = 1.f;
+	advance(549);
+	EXPECT_TRUE(std::isfinite(commandRad()));
+	ASSERT_TRUE(yaw.holding());
 	EXPECT_TRUE(std::isnan(commandRad()));
+	EXPECT_FALSE(yaw.holding());
+	EXPECT_TRUE(std::isnan(commandRad()));
+}
+
+TEST_F(InwardDockYawTest, AchievedHeadingReleasesOnWindOrTrackingError)
+{
+	for (bool wind : {false, true}) {
+		startApproach();
+		local.heading = 15.f * rad_per_deg;
+		advance(260);
+		ASSERT_FALSE(yaw.holding());
+		ASSERT_LT(fabsf(local.heading), 5.f * rad_per_deg);
+		EXPECT_FLOAT_EQ(commandRad(), local.heading);
+		weather_rate_rad_s = wind ? 0.01f : 0.f;
+		local.heading += (wind ? 0.f : 5.f) * rad_per_deg;
+		EXPECT_TRUE(std::isnan(commandRad()));
+		weather_rate_rad_s = 0.f;
+		EXPECT_TRUE(std::isnan(commandRad()));
+	}
+}
+
+TEST_F(InwardDockYawTest, NoLateEntryAndNoRestartAfterInhibitOrLowHeight)
+{
+	yaw.reset();
+	EXPECT_FLOAT_EQ(settle(), 0.f);
+	EXPECT_FALSE(yaw.holding());
+
+	for (bool pilot_override : {true, false}) {
+		startApproach();
+		ASSERT_LT(settle(), 0.f);
+		ASSERT_TRUE(yaw.holding());
+
+		if (pilot_override) {
+			yaw.inhibit();
+
+		} else {
+			height_m = 0.59f;
+		}
+
+		EXPECT_TRUE(std::isnan(commandRad()));
+		EXPECT_FALSE(yaw.holding());
+		height_m = 1.1f;
+		EXPECT_FLOAT_EQ(settle(), 0.f);
+		EXPECT_FALSE(yaw.holding());
+	}
+}
+
+TEST_F(InwardDockYawTest, ZeroBudgetAllowsRecoveryWithoutTurn)
+{
+	config.turn_limit_deg = 0;
+	EXPECT_FLOAT_EQ(settle(), 0.f);
+	EXPECT_TRUE(yaw.holding());
+	advance(40);
+	EXPECT_FALSE(yaw.holding());
 }
 
 TEST_F(InwardDockYawTest, VelocityAndTiltDemandFreshDwell)
@@ -203,10 +336,10 @@ TEST_F(InwardDockYawTest, CannotSpendTurnBudgetTwice)
 	float previous_rad_s = 0.f;
 
 	for (int i = 0; i < 700; ++i) {
-		if (i == 40) {
+		if (i == 110) {
 			north_m = 0.f;
 
-		} else if (i == 60) {
+		} else if (i == 130) {
 			north_m = 0.5f;
 			local.heading *= -1.f;
 		}
@@ -234,16 +367,16 @@ TEST_F(InwardDockYawTest, TrackingErrorReleasesHeading)
 TEST_F(InwardDockYawTest, BadSettingsCannotCommandYaw)
 {
 	for (float radius_m : {-0.1f, 1.2193f, INFINITY, NAN}) {
-		yaw.reset();
 		config.radius_m = radius_m;
+		startApproach();
 		EXPECT_FLOAT_EQ(settle(), 0.f);
 	}
 
 	config.radius_m = 0.f;
 
-	for (int limit_deg : {0, -1, 181}) {
-		yaw.reset();
+	for (int limit_deg : {-1, 181}) {
 		config.turn_limit_deg = limit_deg;
+		startApproach();
 		EXPECT_FLOAT_EQ(settle(), 0.f);
 	}
 }
@@ -252,10 +385,12 @@ TEST_F(InwardDockYawTest, ResetOrStaleEstimateCannotReuseTarget)
 {
 	ASSERT_LT(settle(), 0.f);
 
-	for (int i = 0; i < 12; ++i) {
+	for (int i = 0; i < 14; ++i) {
 		auto control = yaw;
 		auto l = local;
 		auto a = attitude;
+		const uint64_t stamp_us = now_us + 20000;
+		l.timestamp_sample = a.timestamp_sample = stamp_us;
 
 		switch (i) {
 		case 0: l.xy_reset_counter++; break;
@@ -281,10 +416,15 @@ TEST_F(InwardDockYawTest, ResetOrStaleEstimateCannotReuseTarget)
 		case 10: l.vz_reset_counter++; break;
 
 		case 11: l.dist_bottom_reset_counter++; break;
+
+		case 12: a.q[0] = NAN; break;
+
+		case 13: l.vx = INFINITY; break;
 		}
 
-		EXPECT_TRUE(std::isnan(control.update(now_us, dt_s, config, l, a, north_m, east_m, height_m, 0.f)));
-		EXPECT_TRUE(std::isnan(control.update(now_us, dt_s, config, local, attitude, north_m, east_m, height_m, 0.f)));
+		EXPECT_TRUE(std::isnan(control.update(stamp_us, dt_s, config, l, a, north_m, east_m, height_m, 0.f)));
+		EXPECT_FALSE(control.holding());
+		EXPECT_TRUE(std::isnan(control.update(stamp_us, dt_s, config, local, attitude, north_m, east_m, height_m, 0.f)));
 	}
 }
 

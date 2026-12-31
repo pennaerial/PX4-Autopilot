@@ -148,7 +148,7 @@ protected:
 	uORB::Subscription _dock_attitude_sub{ORB_ID(vehicle_attitude)};
 	uORB::SubscriptionData<vehicle_roi_s> _dock_roi_sub{ORB_ID(vehicle_roi)};
 	uORB::SubscriptionData<navigator_mission_item_s> _dock_mission_sub{ORB_ID(navigator_mission_item)};
-	void updateDockYaw();
+	float updateDockYaw();
 
 	PositionSmoothing _position_smoothing;
 	Vector3f _unsmoothed_velocity_setpoint;

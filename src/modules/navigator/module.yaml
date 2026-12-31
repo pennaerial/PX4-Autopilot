@@ -4,24 +4,25 @@ parameters:
       definitions:
         MIS_DOCK_YAW:
             description:
-                short: Assist tailsitter dock yaw during descent
+                short: Settle and align the tailsitter dock
                 long: |
-                    Guide yaw only in quiet gaps in active weathervaning.
+                    Pause near 1 m for drift, tilt or pad offset. Keep tracking
+                    the waypoint. Turn only when stable and weathervaning is quiet.
+                    Resume descent after 6 s or 11 s total if turning began.
                     Requires WV_EN and automatic vertical VTOL Land option 2 or 3.
-                    At 3 m stop turning and retain only an achieved quiet heading.
                     Wind takes priority. Excludes RTL and precision land.
                     The dock faces opposite the upright heading. Leave disabled
                     for other mounts. Set before mission start.
             type: enum
             values:
                 0: Disabled
-                1: Assist while weathervaning is quiet
+                1: Conditional pause and wind-priority alignment
             default: 0
         MIS_DOCK_N:
             description:
                 short: Pad center north of VTOL Land point
                 long: |
-                    Signed north offset for dock orientation only.
+                    Signed north offset for the dock calculation only.
                     Use zero when targeting the pad center.
             type: float
             unit: m
@@ -33,7 +34,7 @@ parameters:
             description:
                 short: Pad center east of VTOL Land point
                 long: |
-                    Signed east offset for dock orientation only.
+                    Signed east offset for the dock calculation only.
                     Use zero when targeting the pad center.
             type: float
             unit: m
@@ -47,7 +48,7 @@ parameters:
                 long: |
                     Limit total dock heading setpoint travel in degrees.
                     Wind-driven motion does not spend this budget.
-                    Zero prevents a turn. Enable separately with MIS_DOCK_YAW.
+                    Zero permits settling only. Enable separately with MIS_DOCK_YAW.
             type: int32
             unit: deg
             min: 0
@@ -58,8 +59,8 @@ parameters:
                 short: No-turn radius around pad center
                 long: |
                     Horizontal distance from the surveyed center in meters.
-                    Inside or on the radius, stop assisting. Recheck in descent.
-                    Outside it, try to aim inward even when clearance is ample.
+                    Inside or on the radius, do not turn. Drift can still trigger a pause.
+                    Outside it, try to aim inward during the pause.
                     Zero allows any nonzero offset. Maximum is 4 ft.
                     Set before mission start. Does not change position control.
             type: float

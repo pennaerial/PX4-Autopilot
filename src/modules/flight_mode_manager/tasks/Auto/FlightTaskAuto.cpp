@@ -161,6 +161,12 @@ bool FlightTaskAuto::update()
 	}
 
 	_checkEmergencyBraking();
+	const float dock_heading_rad = _type == WaypointType::land ? updateDockYaw() : NAN;
+
+	if (_type == WaypointType::land && _dock_yaw.holding()) {
+		_velocity_setpoint(2) = 0.f;
+	}
+
 	Vector3f waypoints[] = {_prev_wp, _position_setpoint, _next_wp};
 
 	if (isTargetModified()) {
@@ -203,8 +209,8 @@ bool FlightTaskAuto::update()
 
 	_smoothYaw();
 
-	if (_type == WaypointType::land) {
-		updateDockYaw();
+	if (PX4_ISFINITE(dock_heading_rad)) {
+		_yaw_setpoint = dock_heading_rad;
 	}
 
 	_constraints.want_takeoff = _checkTakeoff();
@@ -312,13 +318,13 @@ void FlightTaskAuto::_prepareLandSetpoints()
 	_gear.landing_gear = landing_gear_s::GEAR_DOWN;
 }
 
-void FlightTaskAuto::updateDockYaw()
+float FlightTaskAuto::updateDockYaw()
 {
 	const auto &sp = _sub_triplet_setpoint.get().current;
 
 	if (_param_mis_dock_yaw.get() != 1) {
 		_dock_yaw.inhibit();
-		return;
+		return NAN;
 	}
 
 	_dock_mission_sub.update();
@@ -331,7 +337,7 @@ void FlightTaskAuto::updateDockYaw()
 	    || !_is_yaw_good_for_control || !local.xy_global || !local.z_global || _is_emergency_braking_active
 	    || !PX4_ISFINITE(sp.lat) || !PX4_ISFINITE(sp.lon) || !PX4_ISFINITE(sp.alt)) {
 		_dock_yaw.inhibit();
-		return;
+		return NAN;
 	}
 
 	vehicle_attitude_s attitude{};
@@ -341,8 +347,8 @@ void FlightTaskAuto::updateDockYaw()
 					  };
 	const float height_m = _triplet_target(2) - _position(2);
 	const float clearance_m = PX4_ISFINITE(_dist_to_bottom) ? math::min(height_m, _dist_to_bottom) : height_m;
-	_yaw_setpoint = _dock_yaw.update(_time_stamp_current, _deltatime, config, local, attitude,
-					 _position(0) - _triplet_target(0), _position(1) - _triplet_target(1), clearance_m, _yawspeed_setpoint);
+	return _dock_yaw.update(_time_stamp_current, _deltatime, config, local, attitude,
+				_position(0) - _triplet_target(0), _position(1) - _triplet_target(1), clearance_m, _yawspeed_setpoint);
 }
 
 void FlightTaskAuto::_smoothYaw()
