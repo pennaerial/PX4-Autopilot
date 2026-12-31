@@ -12,6 +12,7 @@ protected:
 	vehicle_local_position_s local{};
 	sensor_gps_s gps{};
 	estimator_status_flags_s flags{};
+	estimator_aid_source2d_s gnss_pos{};
 	uint64_t now_us{3000000};
 	float error_m{0.5f};
 	float height_m{1.f};
@@ -25,6 +26,7 @@ protected:
 		gps.fix_type = sensor_gps_s::FIX_TYPE_RTK_FIXED;
 		gps.vel_ned_valid = true;
 		flags.cs_gnss_pos = true;
+		gnss_pos.fused = true;
 		approach();
 	}
 
@@ -40,13 +42,24 @@ protected:
 	{
 		now_us += elapsed_us;
 		local.timestamp_sample = attitude.timestamp_sample = gps.timestamp = flags.timestamp = now_us;
+		gnss_pos.timestamp = gnss_pos.timestamp_sample = now_us;
+
+		if (gnss_pos.fused) {
+			gnss_pos.time_last_fuse = now_us;
+		}
+
 		return update();
+	}
+
+	bool fixedRtk() const
+	{
+		return LowAltitudeSettling::fixedRtk(now_us, gps, flags, gnss_pos, 0);
 	}
 
 	bool update()
 	{
 		return settle.shouldPause(now_us, config, local, attitude, error_m, height_m,
-					  LowAltitudeSettling::fixedRtk(now_us, gps, flags));
+					  fixedRtk());
 	}
 
 	void tilt(float angle_deg)
@@ -92,49 +105,114 @@ TEST_F(LowAltitudeSettlingTest, OnlyFixedSolutionCanPause)
 
 TEST_F(LowAltitudeSettlingTest, MissingUnidentifiedOrFaultedReceiver)
 {
-	EXPECT_TRUE(settle.fixedRtk(now_us, gps, flags));
-	EXPECT_FALSE(settle.fixedRtk(now_us, {}, flags));
+	EXPECT_TRUE(fixedRtk());
+	EXPECT_FALSE(settle.fixedRtk(now_us, {}, flags, gnss_pos, 0));
 	gps.device_id = 0;
-	EXPECT_FALSE(settle.fixedRtk(now_us, gps, flags));
+	EXPECT_FALSE(fixedRtk());
 	gps.device_id = 123;
 	gps.vel_ned_valid = false;
-	EXPECT_FALSE(settle.fixedRtk(now_us, gps, flags));
+	EXPECT_FALSE(fixedRtk());
 	gps.vel_ned_valid = true;
 	gps.system_error = sensor_gps_s::SYSTEM_ERROR_INCOMING_CORRECTIONS;
-	EXPECT_FALSE(settle.fixedRtk(now_us, gps, flags));
+	EXPECT_FALSE(fixedRtk());
 	gps.system_error = 0;
 	gps.jamming_state = sensor_gps_s::JAMMING_STATE_DETECTED;
-	EXPECT_FALSE(settle.fixedRtk(now_us, gps, flags));
+	EXPECT_FALSE(fixedRtk());
 	gps.jamming_state = sensor_gps_s::JAMMING_STATE_OK;
 	gps.spoofing_state = sensor_gps_s::SPOOFING_STATE_DETECTED;
-	EXPECT_FALSE(settle.fixedRtk(now_us, gps, flags));
+	EXPECT_FALSE(fixedRtk());
 }
 
 TEST_F(LowAltitudeSettlingTest, RequiresFreshFixAndPositionAiding)
 {
 	const auto fresh_gps = gps;
 	gps.timestamp = now_us - 500001;
-	EXPECT_FALSE(settle.fixedRtk(now_us, gps, flags));
+	EXPECT_FALSE(fixedRtk());
 	gps.timestamp = now_us + 1;
-	EXPECT_FALSE(settle.fixedRtk(now_us, gps, flags));
+	EXPECT_FALSE(fixedRtk());
 	gps.timestamp = now_us;
 	gps.timestamp_sample = now_us - 500001;
-	EXPECT_FALSE(settle.fixedRtk(now_us, gps, flags));
+	EXPECT_FALSE(fixedRtk());
 	gps = fresh_gps;
 	flags.timestamp = now_us - 2000001;
-	EXPECT_FALSE(settle.fixedRtk(now_us, gps, flags));
+	EXPECT_FALSE(fixedRtk());
 	flags.timestamp = now_us;
 	flags.cs_gnss_pos = false;
-	EXPECT_FALSE(settle.fixedRtk(now_us, gps, flags));
+	EXPECT_FALSE(fixedRtk());
 	flags.cs_gnss_pos = true;
 	flags.cs_gnss_fault = true;
-	EXPECT_FALSE(settle.fixedRtk(now_us, gps, flags));
+	EXPECT_FALSE(fixedRtk());
 	flags.cs_gnss_fault = false;
-	flags.reject_hor_pos = true;
-	EXPECT_FALSE(settle.fixedRtk(now_us, gps, flags));
-	flags.reject_hor_pos = false;
 	flags.cs_inertial_dead_reckoning = true;
-	EXPECT_FALSE(settle.fixedRtk(now_us, gps, flags));
+	EXPECT_FALSE(fixedRtk());
+}
+
+TEST_F(LowAltitudeSettlingTest, IsolatedGnssRejectionDoesNotInterruptSettling)
+{
+	ASSERT_TRUE(step());
+	gnss_pos.fused = false;
+	gnss_pos.innovation_rejected = true;
+	flags.reject_hor_pos = true;
+	ASSERT_TRUE(step(200000));
+	flags.reject_hor_pos = false;
+	gnss_pos.innovation_rejected = false;
+	gnss_pos.fused = true;
+
+	for (int i = 0; i < 5; ++i) {
+		EXPECT_TRUE(step(200000));
+	}
+}
+
+TEST_F(LowAltitudeSettlingTest, FreshReportsCannotHideStalledPositionFusion)
+{
+	ASSERT_TRUE(step());
+	gnss_pos.fused = false;
+	gnss_pos.innovation_rejected = true;
+
+	for (int i = 0; i < 3; ++i) {
+		EXPECT_TRUE(step(250000));
+	}
+
+	EXPECT_FALSE(step(1));
+	EXPECT_TRUE(settle.finished());
+	gnss_pos.fused = true;
+	gnss_pos.innovation_rejected = false;
+	EXPECT_FALSE(step());
+}
+
+TEST_F(LowAltitudeSettlingTest, UnfusedPositionBeforeBrakeHeightPreventsPause)
+{
+	height_m = 2.f;
+	gnss_pos.fused = false;
+
+	for (int i = 0; i < 4; ++i) {
+		EXPECT_FALSE(step(200000));
+	}
+
+	EXPECT_TRUE(settle.finished());
+	height_m = 1.f;
+	gnss_pos.fused = true;
+	EXPECT_FALSE(step());
+}
+
+TEST_F(LowAltitudeSettlingTest, RequireRecentFusionOnMatchingEstimator)
+{
+	EXPECT_FALSE(settle.fixedRtk(now_us, gps, flags, {}, 0));
+	gnss_pos.estimator_instance = 1;
+	EXPECT_FALSE(fixedRtk());
+	EXPECT_TRUE(settle.fixedRtk(now_us, gps, flags, gnss_pos, 1));
+	gnss_pos.estimator_instance = 0;
+	gnss_pos.time_last_fuse = 0;
+	EXPECT_FALSE(fixedRtk());
+	gnss_pos.time_last_fuse = now_us + 1;
+	EXPECT_FALSE(fixedRtk());
+	gnss_pos.time_last_fuse = now_us;
+	gnss_pos.timestamp = now_us - 1;
+	EXPECT_FALSE(fixedRtk());
+	gnss_pos.timestamp = now_us + 1;
+	EXPECT_FALSE(fixedRtk());
+	gnss_pos.timestamp = gnss_pos.time_last_fuse = now_us - 750001;
+	EXPECT_FALSE(fixedRtk());
 }
 
 TEST_F(LowAltitudeSettlingTest, OnlyHealthySelectedEstimator)

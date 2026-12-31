@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <uORB/topics/estimator_aid_source2d.h>
 #include <uORB/topics/estimator_selector_status.h>
 #include <uORB/topics/estimator_status_flags.h>
 #include <uORB/topics/sensor_gps.h>
@@ -37,21 +38,32 @@ public:
 		       && selector.healthy[selector.primary_instance];
 	}
 
-	static bool fixedRtk(uint64_t now_us, const sensor_gps_s &gps, const estimator_status_flags_s &flags)
+	static bool fixedRtk(uint64_t now_us, const sensor_gps_s &gps, const estimator_status_flags_s &flags,
+			     const estimator_aid_source2d_s &gnss_pos, uint8_t primary_instance)
 	{
 		constexpr uint64_t gps_max_age_us = 500000;
+		constexpr uint64_t fusion_max_age_us = 750000;
 		return fresh(now_us, gps.timestamp, gps_max_age_us)
 		       && (!gps.timestamp_sample || fresh(now_us, gps.timestamp_sample, gps_max_age_us))
 		       && gps.device_id != 0 && gps.fix_type == sensor_gps_s::FIX_TYPE_RTK_FIXED && gps.vel_ned_valid
 		       && !gps.system_error && gps.jamming_state != sensor_gps_s::JAMMING_STATE_DETECTED
 		       && gps.spoofing_state != sensor_gps_s::SPOOFING_STATE_DETECTED
 		       && fresh(now_us, flags.timestamp, estimator_max_age_us) && flags.cs_gnss_pos
-		       && !flags.cs_gnss_fault && !flags.reject_hor_pos && !flags.cs_inertial_dead_reckoning
-		       && !flags.cs_wind_dead_reckoning && !flags.cs_constant_pos && !flags.cs_valid_fake_pos;
+		       && !flags.cs_gnss_fault && !flags.cs_inertial_dead_reckoning
+		       && !flags.cs_wind_dead_reckoning && !flags.cs_constant_pos && !flags.cs_valid_fake_pos
+		       && gnss_pos.estimator_instance == primary_instance
+		       && fresh(now_us, gnss_pos.timestamp, fusion_max_age_us)
+		       && fresh(now_us, gnss_pos.time_last_fuse, fusion_max_age_us)
+		       && gnss_pos.time_last_fuse <= gnss_pos.timestamp;
 	}
 
 	void reset() { *this = LowAltitudeSettling{}; }
-	void inhibit() { _phase = Phase::Final; }
+	void inhibit()
+	{
+		_phase = Phase::Final;
+		_stable_since_us = 0;
+	}
+
 	bool finished() const { return _phase == Phase::Final; }
 
 	bool shouldPause(uint64_t now_us, const Config &config, const vehicle_local_position_s &local,

@@ -103,6 +103,14 @@ bool FlightTaskAuto::updateInitialize()
 	// require valid position
 	ret = ret && _position.isAllFinite() && _velocity.isAllFinite();
 
+	if (!ret && (_type_previous == WaypointType::land
+		     || _sub_triplet_setpoint.get().current.type == position_setpoint_s::SETPOINT_TYPE_LAND)) {
+		_low_settle.inhibit();
+
+	} else if (ret && _type != WaypointType::land && (_type_previous == WaypointType::land || _low_settle.finished())) {
+		_low_settle.reset();
+	}
+
 	return ret;
 }
 
@@ -246,7 +254,6 @@ void FlightTaskAuto::_prepareLandSetpoints()
 	}
 
 	if (_type_previous != WaypointType::land) {
-		_low_settle.reset();
 		// initialize yaw and xy-position
 		_land_heading = _yaw_setpoint;
 		_stick_acceleration_xy.resetPosition(Vector2f(_target(0), _target(1)));
@@ -351,19 +358,27 @@ bool FlightTaskAuto::shouldPauseLanding()
 
 bool FlightTaskAuto::fixedRtkAvailable()
 {
+	uint8_t primary_instance = 0;
+
 	if (_param_sens_imu_mode.get() == 0) {
 		estimator_selector_status_s selector{};
 
-		if (!_settle_selector_sub.copy(&selector) || !LowAltitudeSettling::validSelector(hrt_absolute_time(), selector)
-		    || !_settle_flags_sub.ChangeInstance(selector.primary_instance)) {
+		if (!_settle_selector_sub.copy(&selector) || !LowAltitudeSettling::validSelector(hrt_absolute_time(), selector)) {
 			return false;
 		}
+
+		primary_instance = selector.primary_instance;
+	}
+
+	if (!_settle_flags_sub.ChangeInstance(primary_instance) || !_settle_gnss_pos_sub.ChangeInstance(primary_instance)) {
+		return false;
 	}
 
 	sensor_gps_s gps{};
 	estimator_status_flags_s flags{};
-	return _settle_gps_sub.copy(&gps) && _settle_flags_sub.copy(&flags)
-	       && LowAltitudeSettling::fixedRtk(hrt_absolute_time(), gps, flags);
+	estimator_aid_source2d_s gnss_pos{};
+	return _settle_gps_sub.copy(&gps) && _settle_flags_sub.copy(&flags) && _settle_gnss_pos_sub.copy(&gnss_pos)
+	       && LowAltitudeSettling::fixedRtk(hrt_absolute_time(), gps, flags, gnss_pos, primary_instance);
 }
 
 void FlightTaskAuto::_smoothYaw()

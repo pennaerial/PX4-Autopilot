@@ -73,15 +73,22 @@ To diagnose a pause or a skipped pause, check these signals in order.
    `position_setpoint_triplet.current.timestamp` only for an eligible LAND.
 2. Check `vehicle_gps_position.fix_type` and device ID throughout LAND.
    With multiple estimators use `estimator_selector_status.primary_instance`
-   to select `estimator_status_flags`. Check GNSS position aiding, faults,
-   rejected position observations and dead reckoning. A fix lost before
-   the brake height excludes the pause even if it returns.
+   for both `estimator_status_flags` and `estimator_aid_src_gnss_pos`.
+   Confirm the embedded estimator ID. Check the report age and elapsed
+   time since `time_last_fuse` against 750 ms. Look for new reports with a
+   frozen fusion time, including when RTK stays fixed. One rejected
+   observation alone need not cancel. A missing aid report excludes the
+   pause. Verify `EKF2_LOG_VERBOSE=1` and check GNSS faults and dead reckoning.
 3. In [FlightTaskAuto](../src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp)
    compare the projected LAND waypoint and `vehicle_local_position.x/y`
    in local NED. Check the horizontal velocity magnitude, tilt from
    `vehicle_attitude.q`, height above the target and valid ground range.
    Compare continuous time within the limits to the
    [settling logic](../src/modules/flight_mode_manager/tasks/Auto/LowAltitudeSettling.hpp).
+   A failed initialization on LAND inhibits the pause even though
+   [FlightModeManager](../src/modules/flight_mode_manager/FlightModeManager.cpp)
+   skips the task update. Check validity flags and sample gaps before
+   the first recovered position or velocity estimate.
 4. In a pause, `trajectory_setpoint.velocity[2]` should approach zero and
    then return to positive down on release. Compare `vehicle_local_position.vz`
    separately. Smoothing can shorten the flat interval. XY tracks the same

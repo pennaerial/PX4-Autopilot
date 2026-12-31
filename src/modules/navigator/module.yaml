@@ -7,9 +7,11 @@ parameters:
                 short: Enable low-altitude RTK settling
                 long: |
                     Allow one pause on automatic vertical tailsitter VTOL Land
-                    options 2 and 3 with a fixed RTK solution. Track the landing
-                    waypoint with normal yaw control. Resume descent on loss of
-                    RTK or timeout. Set before mission start.
+                    options 2 and 3 with fixed RTK and recent GNSS position
+                    fusion. Requires EKF2_LOG_VERBOSE for the GNSS aid report.
+                    Track the landing waypoint with normal yaw control. Resume
+                    descent on RTK loss, stale fusion or timeout. Set before
+                    mission start.
             type: boolean
             default: false
         MIS_LSET_ALT:

@@ -148,6 +148,7 @@ protected:
 	uORB::Subscription _settle_attitude_sub{ORB_ID(vehicle_attitude)};
 	uORB::Subscription _settle_gps_sub{ORB_ID(vehicle_gps_position)};
 	uORB::Subscription _settle_selector_sub{ORB_ID(estimator_selector_status)};
+	uORB::Subscription _settle_gnss_pos_sub{ORB_ID(estimator_aid_src_gnss_pos)};
 	uORB::Subscription _settle_flags_sub{ORB_ID(estimator_status_flags)};
 	uORB::SubscriptionData<vehicle_roi_s> _settle_roi_sub{ORB_ID(vehicle_roi)};
 	uORB::SubscriptionData<navigator_mission_item_s> _settle_mission_sub{ORB_ID(navigator_mission_item)};

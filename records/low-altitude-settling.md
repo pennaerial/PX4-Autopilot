@@ -6,18 +6,19 @@ DLZ center.** The position controller keeps aiming at that waypoint.
 This feature supplies no heading or yaw-rate command. Normal yaw control
 and weathervaning follow the existing flight settings.
 
-The feature ships disabled. Without a fresh fixed RTK solution the
-aircraft follows the original landing sequence. If RTK drops out during
-a pause, the pause ends on the next check and cannot restart on that
-descent. PX4 still handles pilot intervention, emergency braking and
-failsafes.
+The feature ships disabled. It requires both a fresh fixed RTK solution
+and recent GNSS position fusion by the active estimator. If either is
+missing, the original landing sequence applies. Losing either condition
+ends the pause on the next check for the rest of that descent.
+PX4 still handles pilot intervention, emergency braking and failsafes.
 
 ## Setup
 
 Use automatic tailsitter VTOL Land option 2 or 3. Set the
 [mission parameters](../src/modules/navigator/module.yaml) before the mission.
-The enable switch and six tuning values replace the earlier dock heading
-settings. Existing dock settings have no effect.
+Keep `EKF2_LOG_VERBOSE=1` (the default on this branch) for the GNSS
+aid report. Missing reports prevent the pause. The enable switch and
+six tuning values replace the earlier dock heading settings.
 
 | Parameter | Default | Range | What it controls |
 |---|---:|---:|---|
@@ -61,7 +62,12 @@ attitude data before considering flight use.
    change or go-around. Smoothing can delay the physical response.
 5. A pilot landing nudge, invalid navigation data, control gap, estimator
    reset, lost permission, RTK loss or failsafe cancels assistance for
-   the rest of that descent. Recovery of the fix does not rearm it.
+   the rest of that descent. If initialization fails on entry to LAND
+   or during descent, the Auto task discards the stable time immediately.
+   [FlightModeManager](../src/modules/flight_mode_manager/FlightModeManager.cpp)
+   skips the task update on that cycle. Valid samples returning on the
+   same LAND cannot restart settling. A subsequent landing after a valid
+   non-landing task update can use the feature again.
 
 ## What counts as RTK
 
@@ -77,14 +83,40 @@ receiver alone cannot enable a pause.
   and detected jamming or spoofing. Allow up to 500 ms for the report
   and its sample timestamp when supplied.
 - Require [estimator flags](../msg/EstimatorStatusFlags.msg) no older
-  than 2 s indicating GNSS position aiding with no GNSS fault, horizontal
-  position rejection, dead reckoning or fake/constant position. In
-  multi-EKF mode use the healthy primary from the
-  [selector](../msg/EstimatorSelectorStatus.msg) with the same age limit.
+  than 2 s indicating GNSS position aiding with no GNSS fault, dead
+  reckoning or fake/constant position. In multi-EKF mode use the healthy
+  primary from the [selector](../msg/EstimatorSelectorStatus.msg) with
+  the same age limit. Read both flags and the GNSS aid report from this
+  instance. The report's embedded estimator ID must match.
+- Require both a fresh [GNSS position aid report](../msg/EstimatorAidSource2d.msg)
+  and a nonzero `time_last_fuse` no older than 750 ms. A single rejected
+  measurement can pass this check while the last good update is recent.
+  Continued rejection, missing reports or a stalled fusion timestamp
+  cannot sustain a pause. Receiver or estimator faults still cancel
+  immediately.
 - Require valid global references, local position, velocity and attitude,
   with local and attitude samples no older than 250 ms. The receiver's
   fix type and estimator flags cannot establish survey accuracy or
   prove that every individual observation was fused.
+
+### Why use the last fusion time
+
+On this branch `cs_gnss_pos` indicates intended aiding.
+[GNSS position control](../src/modules/ekf2/EKF/aid_sources/gnss/gps_control.cpp)
+uses [horizontal position fusion](../src/modules/ekf2/EKF/position_fusion.cpp).
+A rejected innovation leaves the previous fusion time unchanged, even
+when new reports arrive. This path does not set the generic
+`reject_hor_pos` flag. A reset to GNSS can also refresh the timestamp,
+so local estimator reset counters independently cancel settling.
+
+The 750 ms cutoff is an engineering choice. In 18 earlier local SITL
+logs from `2026-12-30-dock-landing`, the GNSS aid reports during LAND
+arrived every 100 ms. The maximum age at the following report was
+262.5 ms, measured as the next report timestamp minus the preceding
+`time_last_fuse`. The extra time accommodates estimator delay and
+isolated misses. These traces used ordinary 3D GPS and had no rejected
+position innovations. Check this timing on the intended RTK receiver
+before flight.
 
 See the [behavior map](aircraft-behavior-map.md#low-altitude-rtk-settling)
 for ULog signals. Recheck the actual pose after touchdown. A centered
@@ -101,7 +133,10 @@ publish synthetic uORB inputs to the actual Auto flight task. They check
 that ordinary GPS matches the disabled descent and yaw, missing Navigator
 permission prevents the pause, and fixed RTK permits a pause with a
 horizontal correction and a nonzero weathervane rate. Dropping to float
-restores descent even if fixed RTK then returns.
+restores descent even if fixed RTK then returns. Additional cases
+exercise a primary estimator switch, loss of fusion while the receiver
+still reports fixed RTK, and invalid position or velocity during LAND.
+The tests deliberately omit `update()` when initialization fails.
 
 Run in a configured PX4 test tree.
 
@@ -110,10 +145,10 @@ cmake --build build/px4_sitl_test --target unit-LowAltitudeSettling functional-L
 ctest --test-dir build/px4_sitl_test --output-on-failure -R '^(functional-LandingRecenter|unit-(LowAltitudeSettling|VtolLandSettling|TransitionHeadingSettling|PositionSmoothing|BackTransitionPitchTrim))$'
 ```
 
-All 51 tests passed across the six targets. The functional suite also
+All 62 tests passed across the six targets. The functional suite also
 passed 100 consecutive runs. The SITL, `ark_fpv_vtol` and
 `px4_fmu-v6c_pennair_advanced` builds generated all seven defaults above.
-The ARM builds used 96.58% and 97.07% flash respectively. Both linkers
+The ARM builds used 96.60% and 97.09% flash respectively. Both linkers
 warned of a load segment with read, write and execute permissions.
 
 The tests exercise control logic and setpoints. No closed-loop RTK

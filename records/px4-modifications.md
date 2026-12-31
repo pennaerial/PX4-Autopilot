@@ -152,9 +152,11 @@ eligible vertical VTOL Land setpoint in the
 [FlightTaskAuto](../src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp)
 can request one pause in descent while continuing normal XY and yaw
 control. The [settling logic](../src/modules/flight_mode_manager/tasks/Auto/LowAltitudeSettling.hpp)
-requires fixed RTK and GNSS position aiding. Missing RTK keeps the original
-landing behavior. Loss of fix, completion or timeout releases the pause
-without a retry or go-around. The feature defaults off.
+requires fixed RTK and recent [GNSS position fusion](../src/modules/ekf2/EKF/position_fusion.cpp)
+from the primary estimator. Missing aid reports, stale fusion or a failed
+LAND initialization inhibit the pause for the remaining descent. Loss
+of fix, completion or timeout also releases the pause without a retry
+or go-around. The feature defaults off.
 
 See [setup and verification](low-altitude-settling.md) and the
 [behavior map](aircraft-behavior-map.md#low-altitude-rtk-settling).
