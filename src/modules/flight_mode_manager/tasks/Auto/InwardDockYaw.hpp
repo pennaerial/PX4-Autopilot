@@ -107,14 +107,20 @@ public:
 		const uint64_t limit_us = _requested_travel_rad > 0.f ? total_limit_us : wait_limit_us;
 
 		if (now_us - _hold_start_us >= limit_us) {
-			inhibit();
-			return NAN;
+			_phase = Phase::Final;
+
+			if (std::isfinite(retainHeading(local, weather_rate_rad_s, speed_m_s, tilt_cos, outside))) {
+				_command_rad = local.heading;
+			}
+
+			return _command_rad;
 		}
 
 		constexpr float cos_8_deg = 0.990268f;
 		constexpr float settled_speed_m_s = 0.12f;
+		const float horizontal_limit_m_s = std::isfinite(_command_rad) ? max_guided_speed_m_s : settled_speed_m_s;
 
-		if (fabsf(weather_rate_rad_s) > 0.f || tilt_cos < cos_8_deg || speed_m_s >= settled_speed_m_s
+		if (fabsf(weather_rate_rad_s) > 0.f || tilt_cos < cos_8_deg || speed_m_s >= horizontal_limit_m_s
 		    || fabsf(local.vz) >= settled_speed_m_s) {
 			releaseHeading();
 			return NAN;
@@ -153,17 +159,17 @@ public:
 private:
 	enum class Phase { Approach, Hold, Final };
 	static constexpr float rad_per_deg = 0.01745329252f;
+	static constexpr float max_guided_speed_m_s = 0.25f;
 
 	float retainHeading(const vehicle_local_position_s &local, float weather_rate_rad_s, float speed_m_s,
 			    float tilt_cos, bool outside)
 	{
 		constexpr float release_error_rad = 4.f * rad_per_deg;
 		constexpr float cos_10_deg = 0.984808f;
-		constexpr float max_horizontal_m_s = 0.25f;
 		constexpr float max_descent_m_s = 1.5f;
 		constexpr float max_climb_m_s = 0.1f;
 
-		if (!outside || fabsf(weather_rate_rad_s) > 0.f || speed_m_s > max_horizontal_m_s || tilt_cos < cos_10_deg
+		if (!outside || fabsf(weather_rate_rad_s) > 0.f || speed_m_s >= max_guided_speed_m_s || tilt_cos < cos_10_deg
 		    || local.vz < -max_climb_m_s || local.vz > max_descent_m_s
 		    || fabsf(matrix::wrap_pi(_command_rad - local.heading)) > release_error_rad) {
 			inhibit();

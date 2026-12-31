@@ -249,14 +249,34 @@ TEST_F(InwardDockYawTest, WindAfterTurnNeverRestartsClock)
 	EXPECT_FALSE(yaw.holding());
 }
 
-TEST_F(InwardDockYawTest, TimeoutDuringTurnDropsGuidance)
+TEST_F(InwardDockYawTest, TimeoutDuringTurnStopsAtMeasuredHeadingAndDescends)
 {
 	config.auto_rate_deg_s = 1.f;
 	advance(549);
 	EXPECT_TRUE(std::isfinite(commandRad()));
 	ASSERT_TRUE(yaw.holding());
-	EXPECT_TRUE(std::isnan(commandRad()));
+	const float achieved_rad = local.heading;
+	EXPECT_FLOAT_EQ(commandRad(), achieved_rad);
 	EXPECT_FALSE(yaw.holding());
+	east_m = 0.35f;
+	EXPECT_FLOAT_EQ(commandRad(), achieved_rad);
+	weather_rate_rad_s = 0.01f;
+	EXPECT_TRUE(std::isnan(commandRad()));
+	weather_rate_rad_s = 0.f;
+	EXPECT_TRUE(std::isnan(commandRad()));
+}
+
+TEST_F(InwardDockYawTest, ModestDriftCannotStartButCanAccompanyTurn)
+{
+	local.vx = 0.13f;
+	advance(80);
+	EXPECT_TRUE(yaw.holding());
+	EXPECT_TRUE(std::isnan(commandRad()));
+	local.vx = 0.01f;
+	ASSERT_LT(settle(), 0.f);
+	local.vx = 0.13f;
+	EXPECT_LT(sample(), 0.f);
+	local.vx = 0.25f;
 	EXPECT_TRUE(std::isnan(commandRad()));
 }
 
