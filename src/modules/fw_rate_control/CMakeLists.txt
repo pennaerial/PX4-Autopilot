@@ -37,8 +37,16 @@ px4_add_module(
 	SRCS
 		FixedwingRateControl.cpp
 		FixedwingRateControl.hpp
+		BackTransitionPitchTrim.hpp
+	MODULE_CONFIG
+		module.yaml
 	DEPENDS
 		px4_work_queue
 		RateControl
 		SlewRate
 	)
+
+px4_add_unit_gtest(SRC BackTransitionPitchTrimTest.cpp)
+if(TARGET unit-BackTransitionPitchTrim)
+	add_dependencies(unit-BackTransitionPitchTrim uorb_headers)
+endif()

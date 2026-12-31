@@ -1,0 +1,27 @@
+module_name: Fixedwing Rate Control
+parameters:
+    - group: FW Rate Control
+      definitions:
+        VT_B_ADD_TRIM:
+            description:
+                short: Additive pitch trim during tailsitter back transition
+                long: |
+                    Normalized positive pitch command added after airspeed scaling.
+                    Zero preserves the original controller. Experimental SITL setting.
+            type: float
+            default: 0.0
+            min: 0.0
+            max: 0.80
+            decimal: 3
+        VT_B_ADD_FADE:
+            description:
+                short: Remaining pitch angle at start of back-transition trim fade
+                long: |
+                    Added pitch trim fades smoothly with measured tailsitter pitch
+                    and reaches zero at upright.
+            type: float
+            unit: deg
+            default: 45.0
+            min: 15.0
+            max: 85.0
+            decimal: 1
