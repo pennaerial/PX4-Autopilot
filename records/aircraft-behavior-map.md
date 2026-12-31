@@ -85,15 +85,27 @@ these signals in order.
    and estimator reset counters in the [assist](../src/modules/flight_mode_manager/tasks/Auto/InwardDockYaw.hpp).
    The [footprint check](../src/modules/flight_mode_manager/tasks/Auto/DockClearance.hpp)
    uses the latest offset and surveyed pad axes.
-4. During an eligible free-yaw LAND, a finite `trajectory_setpoint.yaw`
+4. Check the first downward crossing of 1.17 m above the waypoint or the
+   smaller valid range. Review the preceding second of horizontal speed,
+   current tilt and pad offset. During the optional pause,
+   `trajectory_setpoint.velocity[2]` approaches zero in NED while XY still
+   targets the landing waypoint. A zero command does not imply zero
+   measured motion. Compare `vehicle_local_position.vz` and `vx/vy`.
+   Commands are smoothed, so the logged flat interval can be shorter than
+   the 6 s limit or the 11 s total limit after a turn starts.
+5. During an eligible free-yaw LAND, a finite `trajectory_setpoint.yaw`
    with zero yaw rate shows the moving dock reference. A weathervane turn
    has free yaw and passes through the ordinary `trajectory_setpoint.yawspeed`.
    Inspect actual heading and `vehicle_angular_velocity.xyz[2]` separately.
    Add 180° to upright body heading and wrap to get the dock bearing.
-   Verify rover clearance again at rest, including movement below the cutoff.
+   On completion or timeout, look for resumed descent on the same LAND
+   item. An active quiet turn can retain only the measured heading.
+   With wind demand, yaw is free.
+   A gust, reset, manual nudge or return inside the radius can release yaw.
+   Verify rover clearance again at rest.
 
 [Unit tests](../src/modules/flight_mode_manager/tasks/Auto/InwardDockYawTest.cpp)
-exercise drift, wind priority and invalid inputs. The [landing tests](../src/modules/navigator/VtolLandSettlingTest.cpp)
+exercise drift, wind priority, one-shot timeout, estimator faults and the final heading. The [landing tests](../src/modules/navigator/VtolLandSettlingTest.cpp)
 cover the preceding settle phase. Both [board builds and local simulations](inward-dock.md#verification)
 are separate from hardware validation.
 

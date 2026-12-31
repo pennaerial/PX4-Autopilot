@@ -1,9 +1,11 @@
 # Inward dock alignment during descent
 
-**Weathervaning has priority throughout the landing.** With dock assistance
-enabled, PX4 can use calm periods during vertical descent to point the dock
-toward the surveyed pad center. A weathervane request releases the
-heading immediately. The landing proceeds even if the dock never clears the edge.
+**First let the aircraft recover its position. Only consider a turn if
+it remains outside the radius.** The normal position controller keeps
+tracking the waypoint. The aircraft can pause once near 1 m if it has
+drifted, is leaning substantially or is outside the survey radius.
+Weathervaning keeps priority. When time runs out, the assist releases
+the pause even if the dock is blocked. The feature ships disabled.
 
 ## Setup
 
@@ -15,9 +17,9 @@ in the mission.
 
 | Parameter | Default | Meaning |
 |---|---:|---|
-| `MIS_DOCK_YAW` | 0 | Set to 1 to enable. All other values keep ordinary yaw behavior. |
+| `MIS_DOCK_YAW` | 0 | Set to 1 to enable the conditional pause and alignment. Other values leave ordinary LAND unchanged. |
 | `MIS_DOCK_RAD` | 0.25 m | Horizontal radius around the surveyed center. A turn requires a distance strictly greater than this setting. Range 0–1.2192 m (4 ft). |
-| `MIS_DOCK_TURN` | 90° | Total movement of the dock heading reference per descent, summed in both directions. Integer 0–180°. Zero prevents a correction. |
+| `MIS_DOCK_TURN` | 90° | Total movement of the dock heading reference per descent, summed in both directions. Integer 0–180°. Zero allows the pause but prevents a turn. |
 | `MIS_DOCK_AZ` | 0° | Bearing of any pad edge, clockwise from true north, in −180° to 180°. Zero means the edges run north–south and east–west. |
 | `MIS_DOCK_N` | 0 m | Signed distance north from the landing waypoint to the surveyed center. |
 | `MIS_DOCK_E` | 0 m | Signed distance east from the landing waypoint to the surveyed center. |
@@ -33,8 +35,8 @@ With `MIS_DOCK_YAW=1`, enter the radius in meters before the mission.
 
 | Desired behavior | `MIS_DOCK_RAD` |
 |---|---:|
-| Try at every nonzero offset | 0 |
-| Leave the inner 25 cm alone | 0.25 |
+| Allow a turn at any nonzero offset | 0 |
+| Skip turns in the inner 25 cm | 0.25 |
 | Try only beyond 2 ft | 0.6096 |
 | Try only beyond 4 ft | 1.2192 |
 
@@ -46,50 +48,63 @@ apply. Use `MIS_DOCK_YAW=0` to switch the feature off.
 
 ## What happens during landing
 
-1. **Finish the usual approach.** Navigator runs the normal transition and
-   settling logic. Only a non-precision vertical VTOL Land reached through
-   that settle step without timing out gets permission. An active ROI,
-   resume alignment, RTL, failsafe, transition or pilot landing adjustment
-   prevents a dock command. Navigator issues no dock yaw and adds no wait.
-2. **Check the current position.** Use the horizontal estimate relative to
-   the surveyed center each cycle. This is a live offset, with no prediction
-   of future gusts. At or inside the radius, release the heading. Drifting
-   outside again can start another attempt above 3 m. For example, moving
-   from 0.20 m to 0.40 m can trigger the default 0.25 m setting even when
-   the aircraft entered LAND inside the radius.
-3. **Let wind take priority.** The [standard weathervane](../src/lib/weather_vane/WeatherVane.cpp)
-   uses commanded roll. A zero request can occur in wind. Every nonzero
-   weathervane request passes through unchanged, with free heading. To
-   start or resume, require 0.4 s of zero demand, tilt at most 10°, horizontal
-   speed at most 0.25 m/s and vertical speed between 0.1 m/s up and
-   1.5 m/s down. A pause discards the previous target.
-4. **Update the aim.** Recompute at least every 0.1 s during guidance or
-   after 25 mm of displacement, whichever comes first. Try the inward
-   bearing limited to the remaining turn allowance. If that fails and the
-   present reference does not fit, try both directions in 5° steps through
-   the cap. Require an improvement toward the center and a usable footprint.
-   Recheck the target each cycle. A tight cap can rule out a useful turn.
-5. **Limit the motion.** [FlightTaskAuto](../src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp)
-   supplies a moving heading only while the usual yaw-rate request is zero.
-   It leaves position control and the original yaw-alignment test intact.
-   The reference moves at most 24°/s or 80% of `MPC_YAWRAUTO_MAX`, whichever
-   is lower. It ramps up using `MPC_YAWRAUTO_ACC`, uses a 3° deadband near the
-   target and tapers from 4 m to 3 m. Tracking error above 12° pauses it.
-   Pauses and retargeting never refund the turn budget. Neither this budget
-   nor the rate limit bounds actual rotation in wind.
-6. **Finish without a late turn.** At 3 m or with less than 1° left in the
-   budget, stop changing the aim. If already guiding, keep the measured
-   heading reached at that moment while conditions stay quiet. Release on
-   any wind request, loss of stability, return inside the radius or more
-   than 4° tracking error. Once released here, no restart even if height
-   bounces. With no active guidance at cutoff, the aircraft stays free to
-   weathervane. A late gust can still block the dock.
+1. **Approach normally.** [Navigator](../src/modules/navigator/mission_base.cpp)
+   authorizes a specific LAND setpoint after a successful VTOL settling
+   step. It leaves mission yaw free. A prior settling timeout, precision
+   landing, RTL, active ROI or resume alignment excludes the feature.
+   Pilot landing adjustments, a failsafe, emergency braking, invalid data,
+   a control gap or estimator reset release the assist for this landing.
+2. **Decide once whether to pause.** At the first downward crossing of
+   1.17 m, check whether the horizontal speed exceeded 0.10 m/s during
+   the preceding second, tilt exceeds about 15°, or current horizontal
+   distance from the surveyed center exceeds `MIS_DOCK_RAD`. Any of
+   these can trigger the pause. Otherwise continue straight down.
+   Braking starts above 1 m to allow for deceleration. Height uses the
+   waypoint and aircraft altitude in the same local frame, limited by
+   valid ground range when smaller. A height error can move the trigger.
+   No late entry if LAND starts below it. Below 0.60 m abandon the pause.
+3. **Recenter first.** [FlightTaskAuto](../src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp)
+   requests zero vertical speed through PX4's normal trajectory smoothing.
+   This is a vertical speed command, so height can vary. XY still targets
+   the original waypoint. For a centered landing use the surveyed center
+   as that waypoint. Survey offsets change the clearance calculation only.
+4. **Look for a lull.** Require zero [weathervane](../src/lib/weather_vane/WeatherVane.cpp)
+   yaw demand, at most 8° of tilt, horizontal speed below 0.12 m/s
+   and vertical speed below 0.12 m/s in either direction. Wind demand is
+   based on commanded roll. Zero demand does not prove calm air. Inside
+   the radius, resume descent after 0.7 s of quiet without turning.
+   Outside it, wait for 0.85 s of quiet if within 16 cm of the waypoint,
+   otherwise allow 1.5 s for the position controller to recover first.
+5. **Use only the remaining turn budget.** The [assist](../src/modules/flight_mode_manager/tasks/Auto/InwardDockYaw.hpp)
+   checks heading feasibility against the current pad offset. Refresh
+   the target every 100 ms or after 25 mm of motion. Try the inward
+   bearing within the available budget, then alternatives in 5° steps
+   if the present heading does not fit. Turn at up to 24°/s or 80% of
+   `MPC_YAWRAUTO_MAX`, whichever is lower. Ramp using `MPC_YAWRAUTO_ACC`
+   and slow near the 3° deadband. The budget counts reference travel in
+   both directions. Actual rotation can exceed it.
+6. **Give wind priority.** Any nonzero weathervane yaw request releases the heading
+   immediately. A turn also yields for excessive tilt, vertical motion,
+   tracking error above 12° or horizontal speed reaching 0.25 m/s.
+   The wider speed threshold during an active turn avoids dropping the
+   heading for small sideways movements induced by the turn itself.
+   Returning inside the radius releases alignment. Another attempt
+   requires a fresh quiet interval. Neither timer nor budget resets.
+7. **Continue landing.** After 0.7 s of settled alignment or no useful
+   correction, resume descent. A pause ends no later than **6 s** without
+   a turn or **11 s total** if a turn started. Both deadlines run from
+   the start of the same pause. PX4 may spend additional time smoothing
+   vertical speed. No new dock turns, hover retries, climbs, mission
+   changes or go-arounds follow expiry. An active quiet turn can keep
+   only the heading actually reached. Any wind demand, a return inside
+   the radius, tilt above 10°, horizontal speed of at least 0.25 m/s,
+   climb above 0.10 m/s, descent above 1.5 m/s or heading error above
+   4° releases it permanently. The timer never overrides
+   a pilot command, emergency braking or a PX4 failsafe.
 
-Height uses the landing waypoint altitude and local altitude in the same
-reference, or the smaller valid ground range. A bad altitude reference
-can make the cutoff wrong. Stale estimates, invalid geometry inputs, a
-control gap or a position, velocity, height, range or attitude reset
-disable guidance for that landing. See the [diagnostic signals](aircraft-behavior-map.md#inward-dock-alignment).
+The timeout limits the pause request. It does not establish that
+the aircraft is upright, the wheels are supported or the rover can drive.
+A gust arriving after the one-time decision can still affect touchdown.
 
 ## How clearance is measured
 
@@ -117,82 +132,104 @@ The [landing tests](../src/modules/navigator/VtolLandSettlingTest.cpp) cover
 the existing settle gate. To rerun with a configured PX4 test tree, use
 
 ```sh
-cmake --build build/px4_sitl_test --target unit-InwardDockYaw unit-VtolLandSettling unit-TransitionHeadingSettling unit-PositionSmoothing
-ctest --test-dir build/px4_sitl_test --output-on-failure -R '^unit-(InwardDockYaw|VtolLandSettling|TransitionHeadingSettling|PositionSmoothing)$'
+cmake --build build/px4_sitl_test --target unit-InwardDockYaw unit-VtolLandSettling unit-TransitionHeadingSettling unit-PositionSmoothing unit-BackTransitionPitchTrim
+ctest --test-dir build/px4_sitl_test --output-on-failure -R '^unit-(InwardDockYaw|VtolLandSettling|TransitionHeadingSettling|PositionSmoothing|BackTransitionPitchTrim)$'
 ```
 
-The four suites passed 38 tests on `ee138e2c1d` plus these PR changes.
-The full `px4_sitl_default` build, module configuration validation and
-newline check passed. Both boards linked with Arm GNU 13.2.Rel1. Both decoded
-images match the declared sizes and contain the radius and turn parameters.
 
-| Target | Flash used [bytes] | Available [bytes] |
-|---|---:|---:|
-| `ark_fpv_vtol` | 1,772,204 | 1,835,008 |
-| `px4_fmu-v6c_pennair_advanced` | 1,908,376 | 1,966,080 |
+All 55 tests passed across these five targets. The SITL build, parameter
+validation, newline check and formatting check passed. Both board targets
+linked. `ark_fpv_vtol` used 96.68% of flash and
+`px4_fmu-v6c_pennair_advanced` used 97.17%. Both linkers warned about a
+segment with read, write and execute permissions. These builds establish
+that the code fits. CPU load, stack use and real-time margins on the
+aircraft still need measurement.
 
-Both linkers warned about an RWX load segment. Board builds do not measure
-CPU time, establish stability or certify hardware for flight.
+### Straight-approach simulation
 
-### Straight approach
+Local study `2026-12-30-dock-landing` used mission 2755479958 (30 m
+straight approach, VTOL Land 3), Apollo XI run 05 simulation settings
+including both trim parameters, and JSBSim continuous-extended
+`1947ac4cfc`. Both firmware builds include `advanced/flight` at
+`aaba2e55e9`. Runs 01–11 tested the initial integration `31bec687b7`.
+Runs 12–18 tested the correction in `e745cccc0b`. Each row is one flight.
 
-Local session `2026-12-30-dock-weathervane` used the saved 30 m straight
-approach 2755479958, VTOL Land option 3, the continuous-extended simulator
-at `1947ac4cfc` and the Apollo XI run 05 effective SITL settings. The local
-test firmware `091ab1f700` includes both trim parameters from [PR 14](https://github.com/pennaerial/PX4-Autopilot/pull/14)
-to preserve those settings. This test used the same yaw controller with a permission flag on the
-triplet. This PR passes permission through the internal Navigator item
-keyed to the individual LAND timestamp to preserve the ROS 2 schema.
-The branch
-builds above use `advanced/flight` without the trim patch. Testing that
-branch's newer back-transition steering with the Apollo trims remains open.
+The **south** cases move the surveyed pad center 0.90 m north of the
+same waypoint. This intentionally leaves the aircraft near the south
+edge, even if its waypoint tracking is perfect. Miss is distance from
+the waypoint at contact. Tilt is relative to upright at first contact.
+The pause column estimates how long the smoothed descent command
+stayed near zero. It excludes much of the braking interval.
 
-The waypoint stayed fixed. Moving a virtual pad around it created deliberate
-offsets. Those offsets do not measure wind drift. Miss is distance from the
-waypoint at contact. The unchanged v4 HTML planner replays the pose at rest
-with each of four waiting corners. A successful route requires A to park
-and B to reach the dock in sequence. Check aircraft margin separately.
-The planner cannot establish physical support or a successful exchange.
+For confirmed landings the unchanged v4 HTML planner tested rover A
+delivery followed by rover B capture from each waiting corner. Margins
+use the supported pose. Negative values mean overhang. A complete result
+needs a confirmed landing without a failsafe, at most 10° tilt, at
+least 35 mm aircraft clearance, a contained rover disk and all four
+route pairs. These are study criteria. They do not gate descent.
 
-These three runs use a 0.25 m radius, a 180° allowance and a waypoint
-0.90 m south of center. The gust rises from calm to 5 kn toward 106° and
-back over 3 s, starting at 2.8 m. Positive margin means the aircraft
-rectangle is inside the pad. The target margin is at least 35 mm.
+| Run | Pad and wind | Cap [°] | Pause [s] | Miss [cm] | Tilt [°] | Dock [°] | Plane [cm] | Rover [cm] | Pairs | Result |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 01 | Center, calm | 180 | 0.0 | 1.8 | 2.2 | 198.6 | 75.8 | 86.6 | 4/4 | Pass |
+| 02 | South, calm | 180 | 10.4 | 8.4 | 2.2 | 278.7 | -15.8 | 22.5 | 4/4 | Aircraft |
+| 03 | Center, 8 kn pulse | 180 | 5.6 | 8.2 | 2.3 | 163.7 | 70.2 | 80.3 | 4/4 | Pass |
+| 04 | Center, 5 kn steady | 180 | 0.0 | 2.4 | 13.9 | 114.3 | 76.1 | 84.6 | 4/4 | Tilt |
+| 05 | South, late 5 kn pulse | 180 | 8.2 | 28.9 | 2.4 | 346.4 | 32.9 | 74.2 | 4/4 | Pass |
+| 06 | Center, 5 kn to 15 mph | 180 | 5.6 | 64.8 | 19.1 | 111.7 | — | — | — | Hard contact |
+| 07 | Center, calm to 15 mph | 180 | 5.4 | 16.6 | 2.1 | 196.8 | 70.8 | 101.2 | 4/4 | Pass |
+| 08 | Center, 15 mph steady | 180 | 0.0 | 32.4 | 35.9 | 109.2 | — | — | — | Hard contact |
+| 09 | South, calm | Off | 0.0 | 2.6 | 2.2 | 198.6 | 6.3 | -3.0 | 0/4 | Release |
+| 10 | South, early 8 kn pulse | 180 | 10.6 | 10.7 | 2.4 | 78.0 | -4.5 | 35.9 | 4/4 | Aircraft |
+| 11 | South, calm | 90 | 1.6 | 0.6 | 2.2 | 197.5 | 5.5 | -4.6 | 0/4 | Release |
+| 12 | South, calm | 180 | 10.0 | 19.6 | 2.3 | 346.2 | 24.9 | 66.3 | 4/4 | Pass |
+| 13 | South, late 5 kn pulse | 180 | 8.0 | 27.5 | 2.4 | 346.5 | 32.4 | 73.6 | 4/4 | Pass |
+| 14 | South, early 8 kn pulse | 180 | 10.2 | 16.8 | 2.4 | 12.4 | 25.4 | 66.0 | 4/4 | Pass |
+| 15 | South, calm | 90 | 1.6 | 2.1 | 2.2 | 197.5 | 5.8 | -4.3 | 0/4 | Release |
+| 16 | Center, 8 kn pulse | 180 | 5.6 | 8.2 | 2.3 | 164.0 | 70.1 | 80.3 | 4/4 | Pass |
+| 17 | Center, 5 kn steady | 180 | 0.0 | 2.1 | 13.9 | 114.5 | 76.7 | 84.2 | 4/4 | Tilt |
+| 18 | Center, 5 kn to 15 mph | 180 | 5.4 | 64.1 | 19.0 | 111.7 | — | — | — | Hard contact |
 
-| Run | Wind | Assist | Waypoint miss [cm] | Contact tilt | Dock bearing | Margin [mm] | Both routes |
-|---|---|---|---:|---:|---:|---:|---:|
-| 15 | Calm | On | 6.6 | 2.24° | 344° | +123 | 4/4 |
-| 16 | Late gust | On | 18.0 | 2.37° | 283° | −192 | 4/4 |
-| 17 | Late gust | Off | 18.8 | 2.35° | 228° | +19 | 4/4 |
+Wind directions here point **toward** 106° except run 07, toward 196°.
+The early and late pulses begin at 7 m and 2.8 m. The centered 8 kn
+pulse begins at 2.1 m. The 15 mph pulses begin at 2.6 m. One knot is
+0.514 m/s and 15 mph is 6.71 m/s. The corrected build met every study
+criterion in four of seven selected repeats.
 
-**A late gust can still make the landing worse.** Run 16 released the
-heading during the pulse. The simulated aircraft reached 9.59° peak tilt
-during descent, versus 3.98° with assistance disabled. Both contact tilts
-were small, but neither run met the aircraft clearance target. Yielding to
-wind cannot undo the orientation the aircraft already reached.
+### What changed the decision
 
-Strong wind is a separate limitation. In runs 11–13 on `161bd8e081`,
-the virtual waypoint was 0.96 m southeast of center. Neither side of the
-comparison issued a dock heading in a 5 kn wind with a 4 s pulse to
-15 mph (6.71 m/s). Both landed about 37 mm from the waypoint, with the
-release disk about 61 mm outside the pad. Sustained 15 mph produced a
-hard contact at 35.8° tilt. Exclude it from route counts.
+- **Give XY a chance first.** Runs 01 and 04 skipped the pause. In
+  run 03 the aircraft waited near 0.99 m and descended without a dock
+  turn. In sustained 15 mph wind (run 08) Navigator never granted the
+  low assist. The earlier settle gate still matters.
+- **Avoid dropping a good turn.** Run 02 lost the reference near
+  0.13 m/s mid-turn and landed with 15.8 cm of modeled overhang. With
+  the same 0.12 m/s entry threshold and 0.25 m/s release threshold,
+  run 12 retained the turn and left 24.9 cm of clearance. Run 14 also
+  cleared the aircraft where run 10 overhung. This cost position accuracy.
+  Run 12 missed the waypoint by 19.6 cm versus 2.6 cm with assistance
+  off in run 09.
+- **A cap is permission, not a command.** A 90° cap could not reach a
+  useful heading in this south placement. The controller skipped yaw.
+  A 180° cap allowed the three corrected offset cases to turn in quiet
+  air. All 12 corner checks passed. These runs do not establish that a
+  half-turn is appropriate in flight.
+- **Timeout means continue landing.** The log audit checked for a
+  resumed descent command after every measured pause and found no
+  simultaneous finite dock yaw and nonzero weathervane rate. Both
+  timeout branches have deterministic unit tests. Sampled setpoints
+  cannot identify every control cycle.
 
-### Why use a moving heading
-
-A fixed mission heading suppresses normal weathervaning and goes stale
-as the aircraft moves. A direct rate request also performed poorly on
-this model. In the calm southern case (run 01, `82fa5a6f68`), requesting up
-to 28°/s produced a 142°/s measured peak. A ramped heading (run 07,
-`161bd8e081`) reduced the peak to 25.5°/s, but releasing the heading at
-3 m allowed about 66° of rotation before contact. That motivated keeping
-only the heading already reached through the final quiet stretch.
+**Wind remains a limitation.** On the corrected build, steady 5 kn produced 13.9°
+of contact tilt. A pulse from 5 kn to 15 mph led to a hard contact at 19.0° after
+descent resumed without a dock turn. In the first integration, a pulse from calm to
+15 mph toward a different bearing ended with 2.1° tilt, while sustained 15 mph
+produced 35.9°. Wind direction, duration and residual wind differed. These cases
+cannot establish a safe wind limit.
 
 ### Limits
 
-No estimate of wind tolerance or success probability follows from individual
-runs. The simulator arrests the aircraft on accepted contact and cannot test
-tipping, latch alignment, load transfer or rover motion. Validate the
-survey, heading sign, time margins, actual footprints and tip resistance
-before enabling this on hardware. Recheck at rest before any payload motion.
-Raw simulation logs remain local.
+Raw logs remain local with Drive receipts pending. The simulator arrests
+the aircraft on accepted contact. It cannot establish tip resistance,
+latch alignment or actual rover motion. Verify the survey, heading sign,
+height reference, aircraft support and timing before enabling on hardware.
+Recheck the landed pose and stability before any payload motion.

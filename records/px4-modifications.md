@@ -146,15 +146,18 @@ predate the level timeout fallback. Hardware testing remains open.
 
 ### Inward-facing payload dock
 
-Optional yaw assistance during vertical tailsitter mission descent.
+Optional settling and dock alignment during vertical tailsitter mission descent.
 [Navigator](../src/modules/navigator/mission_base.cpp) signals eligibility
 by identifying the eligible LAND setpoint in the internal
 [Navigator mission item](../msg/NavigatorMissionItem.msg).
 [FlightTaskAuto](../src/modules/flight_mode_manager/tasks/Auto/FlightTaskAuto.cpp)
-leaves weathervaning active and can guide the dock inward while the wind
-controller is quiet. The [controller](../src/modules/flight_mode_manager/tasks/Auto/InwardDockYaw.hpp)
-rechecks drift and releases the heading on a wind request. It adds no
-mission hold or landing condition.
+keeps the XY target and weathervane active. The [controller](../src/modules/flight_mode_manager/tasks/Auto/InwardDockYaw.hpp)
+can request one pause near 1 m when the aircraft has drifted, is tilted
+or is outside the surveyed radius. It can turn only during a quiet pause.
+Wind immediately takes back yaw. The pause ends by 6 s, or by 11 s total
+if a turn began. Expiry returns vertical speed to the normal landing
+controller without a new mission item, retry, climb or go-around.
+Pilot inputs, emergency braking and failsafes retain priority.
 
 See [setup, parameter defaults and verification](inward-dock.md) before
 enabling `MIS_DOCK_YAW` and the [behavior map](aircraft-behavior-map.md#inward-dock-alignment)
